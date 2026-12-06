@@ -4,15 +4,22 @@
   "aliases": [],
   "kernel_suffix": "armmp",
   "image": {
+    "package_exclusions_by_suite": {
+      "excalibur": ["desktop-base"],
+      "freia": ["desktop-base"],
+      "ceres": ["desktop-base"]
+    },
     "efi_target": "arm-efi",
     "efi_filename": "BOOTARM.EFI",
     "efi_suffix": "arm",
     "bios": false,
     "iso_packages": [
+      "dialog",
       "grub-efi-arm-bin"
     ],
     "disk_grub_package": "grub-efi-arm-bin",
     "excluded_package_prefixes": [
+      "xserver-xorg-video-vmware",
       "grub-pc",
       "grub-efi-amd64",
       "grub-efi-ia32",

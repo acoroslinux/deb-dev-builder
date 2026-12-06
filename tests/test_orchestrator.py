@@ -223,7 +223,7 @@ def test_three_hook_phases_follow_build_lifecycle_and_always_unmount(
     monkeypatch.setattr(module.ChrootManager, "umount_virtual_fs", unmount)
     monkeypatch.setattr(module, "unmount_all_under", lambda root: None)
     monkeypatch.setattr(module, "mountpoints_under", lambda root: [])
-    for method in ("bootstrap_rootfs", "configure_sources_list", "update_apt_cache", "install_packages"):
+    for method in ("bootstrap_rootfs", "configure_sources_list", "update_apt_cache", "install_packages", "upgrade_installed_packages"):
         monkeypatch.setattr(module.APTManager, method,
                             lambda self, *args, method=method, **kwargs: events.append(method))
     monkeypatch.setattr(module.SystemCustomizer, "configure_live_environment",
@@ -250,6 +250,7 @@ def test_three_hook_phases_follow_build_lifecycle_and_always_unmount(
         elif stage == "chroot":
             assert self.chroot.is_mounted
             assert "install_packages" in events and "customize" in events
+            assert events.index("update_apt_cache") < events.index("install_packages") < events.index("upgrade_installed_packages") < events.index("customize")
             assert "artifact" not in events
         else:
             assert not self.chroot.is_mounted
@@ -270,6 +271,8 @@ def test_three_hook_phases_follow_build_lifecycle_and_always_unmount(
         expected = ["pre-chroot", "post-chroot"] if installer_only else list(HookManager.STAGES)
         assert [event for event in events if event in HookManager.STAGES] == expected
         assert events.index("post-chroot") < events.index("checksums")
+        if installer_only:
+            assert "upgrade_installed_packages" not in events
     assert "unmount" in events
     assert "toolchain:umount_virtual_fs" in events
 

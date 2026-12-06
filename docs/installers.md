@@ -2,6 +2,32 @@
 
 The detailed research notes for future d-i overlays, initrd repacking, scripts
 and GTK customization are in [the live-build reference guide](live-build-reference.md).
+
+ARM64 Calamares finalization uses the `target_unmount` policy in
+`configs/customization/calamares.json`. The native Calamares 3.3.14
+[partition unmount helper](https://github.com/calamares/calamares/blob/v3.3.14/src/libcalamares/partition/Mount.cpp)
+hardcodes a 10-second process timeout. The observed QEMU installation exceeded
+that timeout even though the target was no longer mounted when inspected later;
+this establishes the timeout failure, not its precise performance cause.
+For selected architectures (currently only `aarch64`), the builder deploys a
+standalone Python `umount` job with the same required sequence identity and
+emergency flag. Its per-command timeout defaults to 300 seconds. It flushes the
+target filesystem, reads `/proc/self/mountinfo`, unmounts only that target and
+its descendants from deepest to shallowest, then verifies no mounts remain.
+Actual errors are reported to Calamares, without forced or lazy unmounting;
+the native best-effort ZFS pool export behavior is retained. Other architectures
+keep their native module. Apply policy changes with a clean ISO rebuild.
+Rebuilt Debian 12, Debian 13 and Debian Testing ARM64 media completed Calamares
+installation and boot testing in QEMU.
+
+The separate `validation_timeout` policy defaults to 1800 seconds for each
+target preparation, encrypted-unlock preparation and boot-validation command.
+The previous 300-second limit was exceeded during ARM64 testing; a later
+inspection of the same Devuan 5 target showed successful validation despite
+Calamares reporting a timeout. Validation now emits timestamped phase messages
+to stderr and `var/log/installer/deb-dev-validation.log` inside the target,
+without exposing key contents. All boot, crypttab and embedded-key checks
+remain mandatory. The increased limit still requires rebuilt-media testing.
 Implemented initrd editing, shared live-package cleanup and JSON options are
 documented in [the applied improvements guide](live-build-applied.md).
 The [installation-flow audit](installer-flow-audit.md) documents lifecycle
@@ -173,7 +199,11 @@ Automatically selected network-install profiles receive Devuan mirror/suite
 answers and the selected init answer. Explicit `--preseed` files and named
 profiles remain authoritative: their mirrors, suites and package selections
 must be suitable for Devuan. The shared GTK overlay and mandatory installation
-hooks are applied after staging the native initrds.
+hooks are applied after staging the native initrds. Generated hook paths resolve
+directory aliases inside the archive, so `/lib -> usr/lib` layouts receive
+partman hooks under `usr/lib/partman` while preserving the native alias. The
+editor never follows these links on the host and rejects alias loops, escapes
+from the archive root and non-directory parents before replacing the initrd.
 
 ```bash
 sudo python cli.py amd64 --distro devuan-6 --desktop xfce --init-system sysvinit \
@@ -213,6 +243,68 @@ matching native archive becomes available. Keep the compatibility check dynamic
 so a future coherent publication can work without removing a permanent block.
 Freia/Testing is a separate suite: its amd64 installer image directory returned
 HTTP 404 when checked on 2026-11-08; it has not been revalidated by this Ceres check.
+
+(bios-installation-of-a-copied-live-system)=
+### BIOS installation of a copied live system
+
+The hybrid x86 ISO includes BIOS boot support and an offline `grub-pc`
+dependency closure. BIOS installation with encrypted LVM is supported with an
+unencrypted `/boot`, following the native
+[Debian Installer layout](https://www.debian.org/releases/bookworm/i386/ch06s03.en.html).
+GPT disks additionally require an unformatted BIOS Boot Partition, typically
+1 MiB with the `bios_grub` flag; see the
+[GRUB BIOS installation requirements](https://www.gnu.org/software/grub/manual/grub/html_node/BIOS-installation.html).
+
+On 2026-11-12, the i386 BIOS test exposed a copied-package conflict before
+GRUB installation: native `grub-installer` purges EFI GRUB packages, but
+`shim-signed:i386` depends on `grub-efi-ia32-bin` and prevents that purge.
+The package can be installed through recommendations even when it is absent
+from the build's explicitly requested package list.
+
+The `bootloader_prepare` policy in `configs/debian-installer/media.json` now
+supplies `usr/lib/post-base-installer.d/95deb-dev-bootloader`. It purges copied
+`shim-signed` instances from the target only for BIOS installation, including
+an explicit native `ignore_uefi` selection. Native UEFI installs retain them.
+No forced dependency removal or autoremove is used; native `grub-installer`
+then performs its normal EFI-to-BIOS GRUB package cleanup and installation.
+The final target gate requires the preparation marker so an ignored hook
+failure cannot silently complete installation. Tests reproduce the dependency
+check with real dpkg in dry-run mode and verify BIOS/UEFI behavior and retries;
+the complete rebuilt-media BIOS installation still requires VM validation.
+
+The purge runs with a clean, noninteractive target debconf environment, closed
+installer protocol descriptor 3 and no input from the installer. In particular,
+it must not inherit `DEBIAN_HAS_FRONTEND` or `DEBCONF_*` variables: the native
+`shim-signed` post-removal script calls `db_purge`, which could otherwise reach
+the active d-i frontend instead of the target database. A regression test checks
+the child environment, input and descriptor isolation. The reported failure on
+2026-11-13 was a restarting d-i process with missing `debian-installer/main-menu`
+questions after BIOS package preparation; rebuilt-media validation of this
+isolation fix is pending.
+
+An earlier partitioning failure in the same test was caused by `/dev/sda1`
+remaining mounted as FAT at `/media`, so `mke2fs` correctly refused to format
+it. The installer CD was mounted separately from `/dev/sr0` at `/cdrom`.
+Unmounting that confirmed stale `/media` mount allowed partitioning to continue.
+This is separate from the GRUB dependency conflict; inspect mount sources
+before applying the same recovery to another installation.
+
+The `partition_media_cleanup` policy now embeds a shared helper and two native
+partman hooks in both Debian and Devuan live-install initrds: one before disk
+discovery, and one before partition commit/formatting. The helper releases the
+auxiliary `/media` mount only when the installer medium is present and its
+mount sources are independent. It preserves the sources mounted at `/cdrom`,
+`/hd-media`, `/isodevice` and `/run/live/medium`, including device aliases and
+loopback media backed by `/media`. Ambiguous, stacked or nested mounts are left
+alone. Unmounting uses no force, lazy or recursive options; busy mounts remain
+protected. Successful cleanup is logged under `deb-dev-partition-media`.
+
+Passing partitioning in one Debian VM did not establish a shared automatic fix;
+the previous builder had no dedicated pre-partition `/media` cleanup. Tests now
+execute the generated helper against simulated mount tables, including optical,
+USB and loopback installation sources, and verify that both text and GTK
+initrds receive the hooks for each distribution. A rebuilt Devuan installation
+must still confirm the automatic recovery in a VM.
 
 ### Appearance and advanced startup options
 

@@ -13,6 +13,7 @@ import hashlib
 import re
 import tarfile
 from deb_dev_builder.core.runtime_config import load_runtime, merge_settings
+from .path_utils import prepare_rootfs_temp_dirs
 
 logger = logging.getLogger("toolchain_manager")
 
@@ -105,6 +106,7 @@ class ToolchainManager:
 
     def ensure_build_dependencies(self):
         """Bring restored build-host caches up to the current JSON policy."""
+        prepare_rootfs_temp_dirs(self.build_host_dir)
         missing_packages = self._missing_build_packages()
         missing_tools = [tool for tool in self.required_tools if not self._tool_in_build_host(tool)]
         if not missing_packages and not missing_tools:
@@ -118,7 +120,7 @@ class ToolchainManager:
             logger.info("Updating cached build-host dependencies: %s", ", ".join(missing_packages or missing_tools))
             for architecture in self.toolchain_config["foreign_architectures"]:
                 self.run_in_build_host(["dpkg", "--add-architecture", architecture], check=True)
-            self.run_in_build_host(["apt-get", "update"], check=True)
+            self.run_in_build_host(["apt-get", "update", "-o", "APT::Update::Error-Mode=any"], check=True)
             # Reinstall configured providers if package metadata claims they
             # are present but a required executable has disappeared.
             packages = missing_packages or self.toolchain_config["packages"]
@@ -428,9 +430,7 @@ class ToolchainManager:
             self._oci_extract_layer(path)
         if not self._is_base_rootfs():
             raise ToolchainManagerError("Official Debian OCI image did not provide an APT-capable rootfs")
-        temp_dir = self.build_host_dir / "tmp"
-        temp_dir.mkdir(exist_ok=True)
-        temp_dir.chmod(0o1777)
+        prepare_rootfs_temp_dirs(self.build_host_dir)
         resolv = Path("/etc/resolv.conf")
         if resolv.is_file():
             destination = self.build_host_dir / "etc" / "resolv.conf"
@@ -443,7 +443,7 @@ class ToolchainManager:
             packages = self.toolchain_config["packages"]
             for architecture in self.toolchain_config["foreign_architectures"]:
                 self.run_in_build_host(["dpkg", "--add-architecture", architecture], check=True)
-            self.run_in_build_host(["apt-get", "update"], check=True)
+            self.run_in_build_host(["apt-get", "update", "-o", "APT::Update::Error-Mode=any"], check=True)
             self.run_in_build_host(["apt-get", "install", "-y", *packages], check=True)
         except Exception:
             self.umount_virtual_fs()

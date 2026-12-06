@@ -6,6 +6,61 @@ import subprocess
 import pytest
 
 from deb_dev_builder.core.toolchain_manager import ToolchainManager, ToolchainManagerError
+from deb_dev_builder.core.path_utils import prepare_rootfs_temp_dirs
+from deb_dev_builder.core.runtime_config import load_runtime
+
+
+def test_disk_toolchain_declares_grub_install_provider(tmp_path):
+    manager = ToolchainManager(tmp_path / 'work' / 'amd64')
+    for packages in ('packages', 'bootstrap_packages'):
+        assert {'grub2-common', 'e2fsprogs', 'procps'} <= set(manager.toolchain_config[packages])
+    assert 'e2fsprogs' in load_runtime()['build']['filesystem_packages']['ext4']
+
+
+def test_restored_temporary_directories_are_repaired_without_touching_host(tmp_path):
+    root = tmp_path / 'root'
+    for relative in ('tmp', 'var/tmp'):
+        path = root / relative
+        path.mkdir(parents=True)
+        path.chmod(0o755)
+    prepare_rootfs_temp_dirs(root)
+    for relative in ('tmp', 'var/tmp'):
+        assert (root / relative).stat().st_mode & 0o7777 == 0o1777
+
+
+@pytest.mark.parametrize('relative', ['tmp', 'var'])
+def test_temporary_directory_repair_rejects_external_aliases(tmp_path, relative):
+    root = tmp_path / 'root'
+    root.mkdir()
+    external = tmp_path / 'external'
+    external.mkdir(mode=0o700)
+    (root / relative).symlink_to(external, target_is_directory=True)
+    with pytest.raises(ValueError, match='Unsafe'):
+        prepare_rootfs_temp_dirs(root)
+    assert external.stat().st_mode & 0o7777 == 0o700
+
+
+def test_failed_index_refresh_never_installs_or_caches_dependencies(tmp_path, monkeypatch):
+    manager = ToolchainManager(tmp_path / 'work' / 'amd64', mode='real',
+                               required_tools=['missing-tool'],
+                               toolchain_config={'packages': ['apt-utils'], 'foreign_architectures': []})
+    manager.build_host_dir.mkdir(parents=True)
+    monkeypatch.setattr(manager, '_is_base_rootfs', lambda: True)
+    monkeypatch.setattr(manager, '_tool_in_build_host', lambda tool: False)
+    monkeypatch.setattr(manager, 'mount_virtual_fs', lambda: None)
+    events = []
+    monkeypatch.setattr(manager, 'umount_virtual_fs', lambda: events.append('unmounted'))
+    monkeypatch.setattr(manager, 'cache_build_host', lambda: pytest.fail('Cached a failed APT refresh'))
+    def run(command, check=True):
+        assert command[:2] == ['apt-get', 'update']
+        assert 'APT::Update::Error-Mode=any' in command
+        assert (manager.build_host_dir / 'tmp').stat().st_mode & 0o7777 == 0o1777
+        events.append('update')
+        raise subprocess.CalledProcessError(100, command)
+    monkeypatch.setattr(manager, 'run_in_build_host', run)
+    with pytest.raises(subprocess.CalledProcessError):
+        manager.ensure_build_dependencies()
+    assert events == ['update', 'unmounted']
 
 
 @pytest.mark.parametrize("repaired", [True, False])
@@ -46,7 +101,7 @@ def test_setup_upgrades_old_cache_before_using_new_build_tools(tmp_path, monkeyp
             manager.setup()
         assert "cache" not in events
     assert events[0] == "restore"
-    assert ["apt-get", "update"] in events
+    assert ["apt-get", "update", "-o", "APT::Update::Error-Mode=any"] in events
     assert events[-1] == "unmount"
 
 

@@ -68,6 +68,63 @@ def test_gnome_rejects_suites_with_incompatible_gdm_elogind_dependencies(distro)
     assert not build.validate()['valid']
 
 
+@pytest.mark.parametrize('distro,classic_package', [
+    ('debian-12', 'gnome-shell-extensions'),
+    ('devuan-5', 'gnome-shell-extensions'),
+    ('debian-13', 'gnome-classic'),
+    ('devuan-6', 'gnome-classic'),
+    ('debian-sid', 'gnome-classic'),
+])
+def test_gnome_includes_the_native_classic_session(distro, classic_package):
+    build = BuildOrchestrator(distro=distro, desktop='gnome', mode='mock')
+    assert build.validate()['valid']
+    assert {'gnome-core', classic_package} <= set(build.config['software'])
+
+
+@pytest.mark.parametrize('distro,available', [
+    ('debian-14', True), ('debian-testing', True), ('debian-sid', True),
+    ('devuan-testing', False), ('devuan-ceres', False),
+])
+def test_flashback_uses_native_locking_and_respects_its_supported_suites(distro, available):
+    build = BuildOrchestrator(distro=distro, desktop='gnome-flashback', mode='mock')
+    assert build.validate()['valid'] is available
+    assert 'gnome-screensaver' not in build.config['software']
+
+
+@pytest.mark.parametrize('distro', ['debian-12', 'devuan-5'])
+def test_desktop_build_rejects_releases_without_riscv64_archives(distro):
+    build = BuildOrchestrator(arch='riscv64', distro=distro, desktop='xfce', mode='mock')
+    assert any('native riscv64 archive' in error for error in build.validate()['errors'])
+
+
+def test_xmonad_native_session_does_not_require_haskell_development_packages():
+    build = BuildOrchestrator(arch='riscv64', distro='debian-sid', desktop='xmonad', mode='mock')
+    packages = set(build.config['software'])
+    assert 'xmonad' in packages
+    assert not {'libghc-xmonad-dev', 'libghc-xmonad-contrib-dev'} & packages
+
+
+@pytest.mark.parametrize('distro,arch,excluded', [
+    ('devuan-5', 'armhf', False), ('debian-13', 'armhf', False),
+    ('devuan-6', 'aarch64', False), ('devuan-6', 'armhf', True),
+    ('devuan-testing', 'armhf', True), ('devuan-ceres', 'armhf', True),
+])
+def test_desktop_theme_with_incompatible_gtk_dependency_is_excluded_only_where_broken(distro, arch, excluded):
+    build = BuildOrchestrator(arch=arch, distro=distro, desktop='xfce', mode='mock')
+    assert ('desktop-base' in build.config['software']) is not excluded
+    assert ('desktop-base' in build.config.get('exclude_packages', [])) is excluded
+
+
+@pytest.mark.parametrize('distro,desktop', [
+    ('devuan-6', 'gnome'), ('devuan-6', 'cinnamon'), ('devuan-6', 'lxqt'),
+    ('devuan-testing', 'cinnamon'), ('devuan-testing', 'lxqt'),
+    ('devuan-ceres', 'cinnamon'), ('devuan-ceres', 'lxqt'),
+])
+def test_desktops_requiring_incompatible_armhf_theme_are_rejected(distro, desktop):
+    build = BuildOrchestrator(arch='armhf', distro=distro, desktop=desktop, mode='mock')
+    assert any('desktop-base' in error for error in build.validate()['errors'])
+
+
 @pytest.mark.parametrize('desktop', ['i3', 'sway', 'hyprland'])
 def test_minimal_session_configuration_preserves_native_appearance(tmp_path, desktop):
     runtime = load_runtime()

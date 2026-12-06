@@ -179,10 +179,6 @@
     ],
     "compiz": [
       "deb-dev-compiz"
-    ],
-    "gnome-classic": [
-      "gnome-classic",
-      "gnome-classic-xorg"
     ]
   },
   "session_directories": [

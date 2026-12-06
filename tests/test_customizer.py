@@ -273,6 +273,26 @@ def test_live_boot_mode_is_selected_by_iso_cmdline_not_persisted_in_initramfs(tm
     assert "boot=live" in iso._get_kernel_params().split()
 
 
+@pytest.mark.parametrize("listing", ["lib/modules\n", "./init\nlib/modules\n"])
+def test_disk_build_checks_initramfs_entry_point(tmp_path, monkeypatch, listing):
+    chroot = ChrootManager(tmp_path, mode="real")
+    for relative in ("usr/sbin/update-initramfs", "boot/vmlinuz-test", "boot/initrd.img-test"):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    def run(command, **kwargs):
+        return subprocess.CompletedProcess(command, 0, stdout=listing)
+
+    monkeypatch.setattr(chroot, "run_in_chroot", run)
+    customizer = SystemCustomizer(chroot, {"output_format": "img"})
+    if listing.startswith("./init"):
+        customizer.configure_machine_id()
+    else:
+        with pytest.raises(RuntimeError, match="lacks /init"):
+            customizer.configure_machine_id()
+
+
 @pytest.mark.parametrize('name', ['xsettings.xml', 'xfwm4.xml'])
 def test_xfce_overlay_replaces_devuan_alternatives_link_without_writing_outside_root(tmp_path, monkeypatch, name):
     root = tmp_path / 'chroot'

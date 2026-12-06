@@ -11,6 +11,8 @@
       "devuan": ["daedalus"]
     },
     "kernel_flavors": ["generic", "rt"],
+    "non_pae_kernel_suffix": "686",
+    "non_pae_kernel_flavors": ["generic"],
     "efi_target": "i386-efi",
     "efi_filename": "BOOTIA32.EFI",
     "efi_suffix": "ia32",

@@ -9,7 +9,7 @@ former monolithic `runtime.json` is no longer needed.
 | `build/cli.json`, `build/policy.json` | CLI defaults, automatic profiles, feature packages and required tools |
 | `build/artifact-naming.json` | Artifact naming template, image/installer labels and UTC build timestamp format |
 | `debian-installer/media.json` | Installer sources, live component repository, preseeding and target cleanup policy |
-| `architectures/*.json` | Architecture aliases, kernel suffix, EFI targets, image packages and optional bootable-suite/kernel-flavor restrictions |
+| `architectures/*.json` | Architecture aliases, kernel suffixes (including non-PAE i386), EFI targets, image packages and optional bootable-suite/kernel-flavor restrictions |
 | `system/generic.json`, `rt.json`, `cloud.json` | Kernel package templates |
 | `system/systemd.json`, `sysvinit.json`, `openrc.json`, `runit.json` | Init packages, live-config and zram package selection |
 | `system/defaults.json`, `global_build.json` | System defaults and build overrides |

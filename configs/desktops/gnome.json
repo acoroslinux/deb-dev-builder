@@ -15,6 +15,17 @@
     "gnome-core",
     "gdm3",
     "network-manager-gnome",
+    "gnome-classic",
     "xwayland"
-  ]
+  ],
+  "distribution_overrides": {
+    "debian-12": {
+      "packages": ["gnome-shell-extensions"],
+      "exclude_packages": ["gnome-classic"]
+    },
+    "devuan-5": {
+      "packages": ["gnome-shell-extensions"],
+      "exclude_packages": ["gnome-classic"]
+    }
+  }
 }

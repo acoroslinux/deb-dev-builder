@@ -179,6 +179,12 @@ def main():
         help="Kernel flavor profile: 'generic' (standard desktop/server kernel), 'rt' (real-time PREEMPT_RT kernel), or 'cloud' (minimal virtualized cloud kernel). Default: %(default)s",
     )
 
+    pae_options = parser.add_mutually_exclusive_group()
+    pae_options.add_argument("--pae", dest="pae", action="store_true", default=None,
+                             help="Use the i386 PAE kernel (default for i386/i686 builds).")
+    pae_options.add_argument("--no-pae", dest="pae", action="store_false",
+                             help="Use the non-PAE i386 kernel for the live and installed system.")
+
     parser.add_argument(
         "-b",
         "--bootloader",
@@ -476,6 +482,7 @@ def main():
             init_system=args.init_system,
             desktop=args.desktop,
             kernel=args.kernel,
+            pae=args.pae,
             fs_type=args.fs_type,
             bootloader=args.bootloader,
             variant=args.variant,

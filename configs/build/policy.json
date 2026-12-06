@@ -59,6 +59,9 @@
     ]
   },
   "filesystem_packages": {
+    "ext4": [
+      "e2fsprogs"
+    ],
     "btrfs": [
       "btrfs-progs"
     ],

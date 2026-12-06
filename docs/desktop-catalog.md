@@ -1,6 +1,6 @@
 # Desktop and window-manager catalog
 
-The catalog contains 66 selectable profiles. The names below are the values for
+The catalog contains 65 selectable profiles. The names below are the values for
 `--desktop`; `python3 cli.py --list-options` lists the installed project profiles.
 Profiles use distribution packages and native appearance. Standalone window
 managers intentionally retain their own interaction model rather than adding a
@@ -8,10 +8,11 @@ full desktop shell. New profiles require VM validation before release.
 
 ## Desktop environments and shell sessions
 
-`budgie`, `cinnamon`, `enlightenment`, `gnome`, `gnome-classic`, `gnome-flashback`, `kde`, `lomiri`, `lxde`, `lxqt`, `mate`, `phosh`, `sugar`, `ukui`, `xfce`.
+`budgie`, `cinnamon`, `enlightenment`, `gnome`, `gnome-flashback`, `kde`, `lomiri`, `lxde`, `lxqt`, `mate`, `phosh`, `sugar`, `ukui`, `xfce`.
 
 Sugar is an educational shell; Phosh and Lomiri are mobile-oriented shells.
-GNOME Classic uses the packaged GNOME session and extensions. Enlightenment
+Select `--desktop gnome` for GNOME and the native GNOME Classic login option.
+GNOME Flashback keeps its own X11 session and native screen locker. Enlightenment
 uses its native X11 session in this profile. Phosh and Lomiri are limited to
 Debian: their native session stacks have not been integrated with Devuan init.
 UKUI is enabled where its full package set is available in Debian; the
@@ -59,25 +60,38 @@ manager, and uses light-locker instead of the obsolete xscreensaver startup line
 
 ## Automated verification
 
-The expanded amd64 matrix accepts 540 of 594 configurations across nine
-distribution profiles. All accepted configurations have their declared package
-names checked against official archive snapshots. Native APT simulations resolve
-all 480 distinct suite/desktop combinations, including the profile exclusions
-and recommended packages. Debian's `testing` profile shares the Forky snapshot
-and is not counted as a second independent dependency simulation.
+The November 2026 amd64 audit accepted 540 of 594 configurations across nine
+distribution profiles. It checked the declared package names against the
+distribution archives and resolved all 480 distinct suite and desktop
+combinations with native APT, including package exclusions and recommendations.
+Debian's `testing` profile shared the Forky snapshot for that audit.
 
 The automated session checks cover generated launcher syntax, native example
 preservation, logout cleanup, autostart failures, keyboard defaults, and Budgie's
 protocol transition. These checks do not replace boot and installation tests in
-VMs. No ISO rebuild or graphical runtime validation was performed for the new
-profiles during this catalog expansion.
+VMs. A real bootable desktop build also checks that the target contains a
+login-session file matching the selected desktop before packaging the artifact.
+
+The December 2026 audit resolved the live ISO package sets with Calamares for
+all 2,137 accepted combinations of the 65 desktop profiles, nine distribution
+profiles, and five builder architectures. Debian Testing and Debian 14 used
+identical package indexes on each checked architecture. Bookworm and Daedalus
+have no native RISC-V archive and are rejected for bootable RISC-V builds.
+The native Xmonad session omits
+explicit Haskell development dependencies so it can build during archive
+transitions. Users can install those libraries when compiling their own Xmonad
+configuration. On Devuan Excalibur, Freia, and Ceres, ARMHF builds omit
+`desktop-base`. The package pulls in a theme that requires an unavailable
+version of `libgtk-3-0` on that architecture. Cinnamon and LXQt require
+`desktop-base` in those suites, as does GNOME on Excalibur. Those ARMHF
+combinations are rejected before package installation.
 
 ## Suite availability
 
-The table describes configuration eligibility, not successful graphical boot
-tests. Package-index and dependency checks use amd64 repository snapshots from
-2026-11-09. Moving suites may change after that date. Debian testing follows the
-Forky column. A dash means the profile is rejected before building.
+The table describes amd64 configuration eligibility. Graphical boot evidence
+is in [Desktop baseline and validation](desktop-validation.md). Package checks
+are time-sensitive for moving suites. Debian testing follows the Forky column.
+A dash means the profile is rejected before building.
 
 | Profile | Bookworm | Trixie | Forky | Sid | Daedalus | Excalibur | Freia | Ceres |
 |---|---|---|---|---|---|---|---|---|
@@ -102,8 +116,7 @@ Forky column. A dash means the profile is rejected before building.
 | `fvwm-crystal` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `fvwm3` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `gnome` | Yes | Yes | Yes | Yes | Yes | Yes | — | — |
-| `gnome-classic` | Yes | Yes | Yes | Yes | Yes | Yes | — | — |
-| `gnome-flashback` | Yes | Yes | — | — | Yes | Yes | — | — |
+| `gnome-flashback` | Yes | Yes | Yes | Yes | Yes | Yes | — | — |
 | `herbstluftwm` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 | `hyprland` | — | Yes | Yes | Yes | — | Yes | Yes | Yes |
 | `i3` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -149,7 +162,7 @@ Forky column. A dash means the profile is rejected before building.
 | `xmonad` | Yes | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 
 Stable Hyprland uses the corresponding official backports archive. GNOME and
-GNOME Classic remain excluded on Freia and Ceres because of the current
+GNOME Flashback remain excluded on Freia and Ceres because of the current
 GDM/elogind dependency conflict. Other exclusions reflect missing packages or
 unintegrated native session requirements.
 

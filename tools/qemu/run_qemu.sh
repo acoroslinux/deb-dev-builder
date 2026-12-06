@@ -114,7 +114,7 @@ print_banner
 # Auto-detect image if not provided
 if [[ -z "$IMAGE_FILE" ]]; then
     SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    OUTPUT_DIR="${SCRIPT_DIR}/output"
+    OUTPUT_DIR="${SCRIPT_DIR}/../../output"
 
     if [[ -d "$OUTPUT_DIR" ]]; then
         IMAGE_FILE=$(ls -t "${OUTPUT_DIR}"/*.iso "${OUTPUT_DIR}"/*.qcow2 "${OUTPUT_DIR}"/*.img "${OUTPUT_DIR}"/*.raw "${OUTPUT_DIR}"/*.vdi "${OUTPUT_DIR}"/*.vmdk 2>/dev/null | head -n 1 || true)

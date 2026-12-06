@@ -90,6 +90,26 @@
     "riscv64": [["grub-efi-riscv64", "efibootmgr"]]
   },
   "target_root": "/target",
+  "partition_media_cleanup": {
+    "enabled": true,
+    "helper": "usr/lib/deb-dev-installer/release-probe-media",
+    "hooks": ["lib/partman/init.d/09deb-dev-release-probe-media", "lib/partman/commit.d/01deb-dev-release-probe-media"],
+    "mount": "/media",
+    "mounts_file": "/proc/mounts",
+    "device_directory": "/dev",
+    "sysfs": "/sys",
+    "installer_marker": "/cdrom/.disk/info",
+    "installation_mounts": ["/cdrom", "/hd-media", "/isodevice", "/run/live/medium"]
+  },
+  "bootloader_prepare": {
+    "enabled": true,
+    "architectures": ["amd64", "i386"],
+    "hook": "usr/lib/post-base-installer.d/95deb-dev-bootloader",
+    "marker": "var/lib/deb-dev-builder/bootloader-ready",
+    "efi_directory": "/sys/firmware/efi",
+    "ignore_efi_marker": "/var/lib/partman/ignore_uefi",
+    "bios_remove_packages": ["shim-signed"]
+  },
   "cleanup_hook": "usr/lib/live-installer.d/99deb-dev-target-cleanup",
   "layout_hook": "usr/lib/live-installer.d/00deb-dev-target-layout",
   "layout_marker": "var/lib/deb-dev-builder/live-layout-ready",

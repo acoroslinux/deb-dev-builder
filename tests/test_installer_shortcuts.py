@@ -1,6 +1,8 @@
 """Live-only icon creation and target-only Calamares cleanup."""
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -65,11 +67,17 @@ def test_installer_is_not_seeded_into_skel_or_other_accounts(installer):
 
 def test_target_hooks_pass_both_calamares_root_placeholder_generations(installer):
     root, policy, _, _ = installer
-    for name in ("prepare_config", "keyfile_config", "validate_config"):
+    for name in ("prepare_config", "keyfile_config", "validate_config", "cleanup_config"):
         config = json.loads((root / policy[name]).read_text())
+        if name != "cleanup_config":
+            assert config["timeout"] == 1800
         command = config["script"][0]
         assert '"${ROOT}"' in command
         assert '"@@ROOT@@"' in command
+        # Model shellprocess's pre-shell expansion: local shell variables
+        # must never be mistaken for missing Calamares variables.
+        variables = re.findall(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))', command)
+        assert {braced or bare for braced, bare in variables} == {'ROOT'}
 
 
 @pytest.mark.parametrize("cmdline", ["root=UUID=123 ro", "boot=local", "boot=live-other", "notboot=live"])
@@ -100,7 +108,11 @@ def cleanup_commands(installer):
     root, policy, _, _ = installer
     config = json.loads((root / policy["cleanup_config"]).read_text())
     assert config["dontChroot"] is True
-    return config["script"]
+    # Execute the live script from its fixture root instead of /usr/lib on
+    # the host. The installed target copy may be removed by the script itself.
+    return [command.replace(shlex.quote('/' + policy['cleanup_script']),
+                            shlex.quote(str(root / policy['cleanup_script'])), 1)
+            for command in config['script']]
 
 
 def expand_cleanup_command(command, target, calamares_generation):

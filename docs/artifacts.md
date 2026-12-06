@@ -1,5 +1,8 @@
 # Artifact formats
 
+For board-specific firmware, device-tree requirements and the current ARM image
+readiness matrix, see [ARM device images](arm-devices.md).
+
 | CLI format | Result | Validation performed |
 |---|---|---|
 | `iso` | Hybrid/UEFI `.iso` | kernel/initramfs required; `xorriso` must succeed and create a non-empty file |

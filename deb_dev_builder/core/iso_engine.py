@@ -781,7 +781,7 @@ class ISOEngine:
                     "\nLABEL install\n"
                     f"  MENU LABEL ^{installer_label} (text)\n"
                     "  KERNEL /install/vmlinuz\n"
-                    "  APPEND initrd=/install/initrd.gz vga=788 --- quiet\n"
+                    f"  APPEND initrd=/install/initrd.gz {self._installer_boot_parameters('text')} --- quiet\n"
                 )
                 if self.config.get("di_graphical"):
                     syslinux_cfg += (
@@ -789,7 +789,7 @@ class ISOEngine:
                     "LABEL install-gtk\n"
                     f"  MENU LABEL ^{installer_label} (graphical)\n"
                     "  KERNEL /install/gtk/vmlinuz\n"
-                    "  APPEND initrd=/install/gtk/initrd.gz video=vesa:ywrap,mtrr vga=788 --- quiet\n"
+                    f"  APPEND initrd=/install/gtk/initrd.gz {self._installer_boot_parameters('gtk')} --- quiet\n"
                     )
                 syslinux_cfg += (
                     "\n"
@@ -811,6 +811,12 @@ class ISOEngine:
         elif isolinux_target.exists():
             shutil.rmtree(isolinux_target, ignore_errors=True)
 
+    def _installer_boot_parameters(self, frontend):
+        """Select native display parameters instead of x86 VESA on ARM."""
+        defaults = {'text': ['vga=788'], 'gtk': ['video=vesa:ywrap,mtrr', 'vga=788']}
+        policy = self.arch_policy.get('installer_boot_parameters', defaults)
+        return ' '.join(policy[frontend])
+
     def _installer_extra_boot_entries(self):
         """Share native d-i entry parameters between GRUB and ISOLINUX."""
         for entry in self.runtime["installer"]["extra_boot_entries"]:
@@ -818,7 +824,8 @@ class ISOEngine:
             if graphical and not self.config.get("di_graphical"):
                 continue
             directory = "/install/gtk" if graphical else "/install"
-            parameters = " ".join(["vga=788", *entry["parameters"]])
+            native = self._installer_boot_parameters(entry['frontend']) if 'installer_boot_parameters' in self.arch_policy else 'vga=788'
+            parameters = " ".join([native, *entry["parameters"]]).strip()
             yield entry, directory + "/vmlinuz", directory + "/initrd.gz", parameters
 
     def _write_media_checksums(self):
@@ -1067,7 +1074,7 @@ class ISOEngine:
 
             grub_cfg_text += (
                 f"\nmenuentry '{installer_label} (text)' {{\n"
-                "    linux /install/vmlinuz vga=788 --- quiet\n"
+                f"    linux /install/vmlinuz {self._installer_boot_parameters('text')} --- quiet\n"
                 "    initrd /install/initrd.gz\n"
                 "}\n"
             )
@@ -1075,7 +1082,7 @@ class ISOEngine:
                 grub_cfg_text += (
                 "\n"
                 f"menuentry '{installer_label} (graphical)' {{\n"
-                "    linux /install/gtk/vmlinuz video=vesa:ywrap,mtrr vga=788 --- quiet\n"
+                f"    linux /install/gtk/vmlinuz {self._installer_boot_parameters('gtk')} --- quiet\n"
                 "    initrd /install/gtk/initrd.gz\n"
                 "}\n"
                 )

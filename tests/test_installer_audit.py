@@ -14,6 +14,7 @@ from deb_dev_builder.core.installer_audit import audit_calamares, audit_installe
 from deb_dev_builder.core.installer_lifecycle import prepare_target_script
 from deb_dev_builder.core.path_utils import resolve_from_project
 from deb_dev_builder.core.runtime_config import load_runtime
+from deb_dev_builder.core.calamares_compat import configure_target_unmount
 
 
 @pytest.fixture(scope="module", params=["bookworm", "trixie", "sid"])
@@ -40,6 +41,18 @@ def deploy(root, variant):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     return customizer.runtime
+
+
+def test_arm64_unmount_override_matches_the_installed_module_contract(tmp_path):
+    packages = sorted(resolve_from_project('cache/debian/trixie').glob('*/apt/archives/calamares_*_arm64.deb'))
+    if not packages or not shutil.which('dpkg-deb'):
+        pytest.skip('Cached ARM64 Calamares package required')
+    root = tmp_path / 'root'
+    subprocess.run(['dpkg-deb', '-x', str(packages[-1]), str(root)], check=True, capture_output=True)
+    runtime = deploy(root, 'systemd')
+    configure_target_unmount(root, {'architecture': 'aarch64'}, runtime)
+    result = audit_calamares(root, runtime['build']['installer_audit'])
+    assert 'umount' in result['modules']
 
 
 @pytest.mark.parametrize("variant", ["systemd", "non-systemd"])

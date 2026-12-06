@@ -3,7 +3,7 @@
   "report": {
     "enabled": true,
     "suffix": ".build.json",
-    "configuration_fields": ["architecture", "dpkg_arch", "distro", "base_distro", "suite", "desktop", "init_system", "kernel", "bootloader_type", "fs_type", "di_mode", "output_format", "compression", "with_calamares", "with_debian_installer", "software", "live_remove_packages", "installer_bundle"],
+    "configuration_fields": ["architecture", "dpkg_arch", "distro", "base_distro", "suite", "desktop", "init_system", "kernel", "pae", "kernel_suffix", "bootloader_type", "fs_type", "di_mode", "output_format", "compression", "with_calamares", "with_debian_installer", "software", "live_remove_packages", "installer_bundle"],
     "tool_commands": [["xorriso", "-version"], ["mksquashfs", "-version"], ["grub-mkstandalone", "--version"]]
   },
   "packages": {
@@ -18,6 +18,9 @@
   },
   "capability_rules": [
     {"when": {"with_calamares": true}, "require": {"di_mode": ["live"], "output_format": ["iso"]}, "message": "Calamares requires live ISO output."},
-    {"when": {"with_debian_installer": true}, "require": {"base_distro": ["debian", "devuan"], "output_format": ["iso", "netboot"]}, "message": "Native d-i requires Debian or Devuan ISO/netboot output."}
+    {"when": {"with_debian_installer": true}, "require": {"base_distro": ["debian", "devuan"], "output_format": ["iso", "netboot"]}, "message": "Native d-i requires Debian or Devuan ISO/netboot output."},
+    {"when": {"desktop": "gnome", "suite": "excalibur"}, "require": {"architecture": ["amd64", "aarch64", "i386", "riscv64"]}, "message": "GNOME on Devuan Excalibur requires a working desktop-base package, which is unavailable on armhf."},
+    {"when": {"desktop": "cinnamon", "base_distro": "devuan", "architecture": "armhf"}, "require": {"suite": ["daedalus"]}, "message": "Cinnamon on Devuan armhf requires the working desktop-base package from Daedalus."},
+    {"when": {"desktop": "lxqt", "base_distro": "devuan", "architecture": "armhf"}, "require": {"suite": ["daedalus"]}, "message": "LXQt on Devuan armhf requires the working desktop-base package from Daedalus."}
   ]
 }

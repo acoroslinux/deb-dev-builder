@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Optional, Dict, Any, List
 from deb_dev_builder.core.path_utils import resolve_from_project
 from deb_dev_builder.core.runtime_config import load_runtime, merge_settings, architecture_settings, RuntimeConfigError, catalog_document_paths
+from .raspberry_pi import validate_pi_profile
 
 class ConfigLoaderError(Exception):
     """Exception raised for configuration loading errors."""
@@ -92,9 +93,10 @@ class ConfigLoader:
         return profile
 
     @staticmethod
-    def _architecture_kernel_packages(kernel: Optional[str], dpkg_arch: str, runtime=None) -> List[str]:
+    def _architecture_kernel_packages(kernel: Optional[str], dpkg_arch: str, runtime=None, *, pae=None) -> List[str]:
         runtime = runtime or load_runtime()
-        suffix = architecture_settings({"dpkg_arch": dpkg_arch}, runtime)["kernel_suffix"]
+        architecture = architecture_settings({"dpkg_arch": dpkg_arch}, runtime)
+        suffix = architecture["non_pae_kernel_suffix"] if pae is False else architecture["kernel_suffix"]
         policy = runtime["build"]
         flavor = (kernel or runtime["cli"]["kernel"]).lower()
         flavor = policy["kernel_aliases"].get(flavor, flavor)
@@ -117,6 +119,7 @@ class ConfigLoader:
         live_profile: Optional[str] = None,
         hardware_profile: Optional[str] = None,
         vm_profile: Optional[str] = None,
+        pae: Optional[bool] = None,
     ) -> Dict[str, Any]:
 
         runtime_path = self.config_root / "catalog.json"
@@ -177,6 +180,15 @@ class ConfigLoader:
         config = self._merge_dicts(config, self._normalize_profile({key: value for key, value in arch_profile.items() if key not in {"aliases", "image", "kernel_suffix"}}))
         config["architecture"] = arch_profile["arch"]
         config["dpkg_arch"] = arch_profile.get("dpkg_arch", architecture)
+        arch_settings = architecture_settings(config, runtime)
+        requested_pae = config.get("pae") if pae is None else pae
+        if requested_pae is not None and type(requested_pae) is not bool:
+            raise ConfigLoaderError("PAE selection must be true or false")
+        if requested_pae is not None and not arch_settings.get("non_pae_kernel_suffix"):
+            raise ConfigLoaderError("PAE selection is only available for i386/i686 builds")
+        if arch_settings.get("non_pae_kernel_suffix"):
+            config["pae"] = True if requested_pae is None else requested_pae
+            config["kernel_suffix"] = arch_settings["kernel_suffix"] if config["pae"] else arch_settings["non_pae_kernel_suffix"]
 
         if hardware_profile:
             hardware = self.load_profile("hardware", hardware_profile)
@@ -188,6 +200,15 @@ class ConfigLoader:
                 )
             config["hardware_profile"] = hardware_profile
             config["hardware"] = hardware
+            try:
+                validate_pi_profile(hardware)
+            except ValueError as error:
+                raise ConfigLoaderError(str(error)) from error
+            if hardware.get('raspberry_pi'):
+                if distro not in hardware['raspberry_pi']['supported_distros']:
+                    raise ConfigLoaderError('Raspberry Pi profile does not support the selected distribution')
+                if (kernel or 'generic') != 'generic':
+                    raise ConfigLoaderError('Raspberry Pi profiles currently require the generic kernel')
             if hardware.get("packages"):
                 config = self._merge_dicts(config, self._normalize_profile({"packages": hardware["packages"]}))
 
@@ -279,7 +300,7 @@ class ConfigLoader:
             package for package in config.get("software", [])
             if not package.startswith(("linux-image-", "linux-headers-"))
         ]
-        for package in self._architecture_kernel_packages(kernel, config["dpkg_arch"], config["runtime"]):
+        for package in self._architecture_kernel_packages(kernel, config["dpkg_arch"], config["runtime"], pae=config.get("pae")):
             if package not in software:
                 software.append(package)
         excluded = set(config.get("exclude_packages", []))
@@ -302,7 +323,7 @@ class ConfigLoader:
             "hardware": {
                 "name", "architecture", "bootloader", "output_format", "status", "notes",
                 "packages", "partition_start_mib", "firmware_tree", "boot_artifacts",
-                "required_files",
+                "required_files", "raspberry_pi", "partition_table",
             },
             "live-users": {"live_user"},
             "services": {"services", "packages"},
@@ -389,6 +410,10 @@ class ConfigLoader:
                     if not isinstance(data.get("display_manager"), str) or not data.get("display_manager"):
                         errors.append(f"{path}: 'display_manager' must be a non-empty string")
                 elif category == "hardware":
+                    try:
+                        validate_pi_profile(data)
+                    except ValueError as error:
+                        errors.append(f"{path}: {error}")
                     if data.get("architecture") not in {"amd64", "x86_64", "i386", "i686", "aarch64", "armhf", "riscv64"}:
                         errors.append(f"{path}: unsupported hardware architecture")
                     if data.get("output_format") not in {"iso", "netboot", "img", "raw", "qcow2", "vdi", "vmdk", "vhd", "vhdx", "tarball", "container", "oci"}:
@@ -461,8 +486,10 @@ class ConfigLoader:
             global_data = self.load_json(global_path)
             runtime_path = self.config_root / "catalog.json"
             load_runtime(global_data, path=runtime_path if runtime_path.is_file() else None)
-            if set(global_data) - {"system", "boot", "hooks", "cleanup", "toolchain", "live_user", "runtime"}:
+            if set(global_data) - {"system", "boot", "hooks", "cleanup", "toolchain", "live_user", "runtime", "pae"}:
                 errors.append(f"{global_path}: unknown top-level keys")
+            if "pae" in global_data and type(global_data["pae"]) is not bool:
+                errors.append(f"{global_path}: pae must be boolean")
             if "live_user" in global_data and not isinstance(global_data["live_user"], dict):
                 errors.append(f"{global_path}: live_user must be an object")
             system = global_data.get("system")

@@ -38,6 +38,8 @@ installation and installed-disk boot in a VM.
 | Calamares did not verify installed initrd content | Shared gate checks cryptroot, LVM, udev rules and required crypttab |
 | GRUB retained live parameters or lacked Linux entries | Reject those configurations; require nonempty fstab and grub.cfg |
 | Builder SSH-key cleanup could leave installed sshd without keys | Generate missing host keys when sshd exists, preserving existing keys |
+| Calamares ARM64 final cleanup rejected repeated missing `target_root` variables (2026-11-14) | Move shell logic into an external guarded target script; module commands contain only supported root placeholders. Tests cover legacy/current expansion, retries and target-only deletion; rebuilt ISO validation is pending |
+| ARM64 QEMU final unmount exceeded the native 10-second process timeout (2026-11-17) | ARM64-only replacement of the mandatory `umount` job uses a configurable 300-second per-command timeout, reads the current mount namespace, unmounts children before the root and verifies completion. Busy mounts, command failures and timeouts still fail; no force/lazy unmount. Full rebuilt-media VM validation remains pending |
 
 Machine-id settings follow the [Calamares 3.3.14 interface](https://github.com/calamares/calamares/blob/v3.3.14/src/modules/machineid/machineid.conf):
 `dbus-symlink`, explicit systemd UUID style and target entropy generation.

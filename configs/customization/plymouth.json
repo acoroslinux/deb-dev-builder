@@ -26,6 +26,17 @@
     "/plymouth/label(-pango|-freetype)?[.]so$"
   ],
   "script_file": "usr/share/plymouth/themes/deb-dev-modern/deb-dev-modern.script",
+  "early_graphics": {
+    "enabled": true,
+    "architectures": ["i386"],
+    "suites": ["bookworm", "daedalus"],
+    "script": "etc/initramfs-tools/scripts/init-top/00deb-dev-vbox-graphics",
+    "product_file": "/sys/class/dmi/id/product_name",
+    "product": "VirtualBox",
+    "required_directories": ["/sys/class/graphics/fb0"],
+    "module": "vmwgfx",
+    "module_config": "etc/modprobe.d/deb-dev-initramfs-vbox.conf"
+  },
   "visual": {
     "title": "Deb-Dev Modern",
     "subtitle": "Debian & Devuan GNU/Linux",

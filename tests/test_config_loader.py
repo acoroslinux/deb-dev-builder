@@ -111,6 +111,7 @@ class TestConfigLoader:
             variant="minimal",
         )
         assert not {"curl", "wget", "sudo", "user-setup", "zstd"} & set(config["software"])
+        assert "passwd" in config["software"]
 
     def test_hardware_profile_is_loaded_and_architecture_checked(self, config_root):
         loader = ConfigLoader(config_root)
@@ -143,6 +144,7 @@ class TestConfigLoader:
     @pytest.mark.parametrize("profile,architecture", [
         ("asahi", "aarch64"),
         ("generic-uefi", "amd64"),
+        ("generic-arm64-uefi", "aarch64"),
         ("odroid-n2", "aarch64"),
         ("pinebookpro", "aarch64"),
         ("rockpro64", "aarch64"),

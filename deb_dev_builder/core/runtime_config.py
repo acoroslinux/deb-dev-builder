@@ -148,7 +148,85 @@ def _validate_pipeline(settings):
         raise RuntimeConfigError("source_date_epoch must be null or an unsigned 32-bit integer")
     customization = settings["installer"]["customization"]
     installer = settings["installer"]
+    partition = installer["partition_media_cleanup"]
+    if type(partition["enabled"]) is not bool:
+        raise RuntimeConfigError("Partition media cleanup enabled must be boolean")
+    try:
+        helper_path = archive_path(partition["helper"])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeConfigError("Invalid partition media helper path") from exc
+    if helper_path == ".":
+        raise RuntimeConfigError("Partition media helper must name a file")
+    if not isinstance(partition["hooks"], list) or not partition["hooks"]:
+        raise RuntimeConfigError("Partition media cleanup requires partman hooks")
+    if not isinstance(partition["installation_mounts"], list) or not partition["installation_mounts"]:
+        raise RuntimeConfigError("Partition media cleanup requires protected installation mounts")
+    for hook in partition["hooks"]:
+        try:
+            archive_path(hook)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeConfigError("Invalid partition media hook path") from exc
+        if not hook.startswith(("lib/partman/init.d/", "lib/partman/commit.d/")):
+            raise RuntimeConfigError("Partition media cleanup must run in partman init/commit hooks")
+    for path in [partition[key] for key in ("mount", "mounts_file", "device_directory", "sysfs", "installer_marker")] + partition["installation_mounts"]:
+        if not isinstance(path, str) or not path.startswith("/") or any(char.isspace() for char in path):
+            raise RuntimeConfigError("Partition media paths must be absolute paths without whitespace")
+        try:
+            relative = archive_path(path.lstrip("/"))
+        except ValueError as exc:
+            raise RuntimeConfigError("Invalid partition media path") from exc
+        if relative == ".":
+            raise RuntimeConfigError("Partition media paths must not select the root")
+    if not any(partition["installer_marker"].startswith(path.rstrip("/") + "/") for path in partition["installation_mounts"]):
+        raise RuntimeConfigError("Partition media installer marker must be on a protected mount")
+    prepare = installer["bootloader_prepare"]
+    if type(prepare["enabled"]) is not bool or not isinstance(prepare["architectures"], list) or not all(
+        value in settings["architectures"] for value in prepare["architectures"]
+    ):
+        raise RuntimeConfigError("Bootloader preparation requires known architectures and an enabled boolean")
+    for field in ("hook", "marker"):
+        if archive_path(prepare[field]) == ".":
+            raise RuntimeConfigError("Bootloader preparation paths must name files")
+    if not prepare["hook"].startswith("usr/lib/post-base-installer.d/"):
+        raise RuntimeConfigError("Bootloader preparation must run after base installation and before GRUB installation")
+    if not isinstance(prepare["bios_remove_packages"], list) or not all(
+        isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", value) for value in prepare["bios_remove_packages"]
+    ):
+        raise RuntimeConfigError("BIOS preparation requires valid package names")
+    for field in ("efi_directory", "ignore_efi_marker"):
+        value = prepare[field]
+        if not isinstance(value, str) or not value.startswith("/") or archive_path(value.lstrip("/")) == ".":
+            raise RuntimeConfigError("Bootloader firmware detection requires absolute paths")
+    unmount = settings['customization']['calamares']['target_unmount']
+    if (type(unmount['enabled']) is not bool or not isinstance(unmount['architectures'], list)
+            or not all(arch in settings['architectures'] for arch in unmount['architectures'])
+            or type(unmount['timeout']) is not int or not 1 <= unmount['timeout'] <= 3600):
+        raise RuntimeConfigError('Calamares target_unmount requires known architectures and a timeout from 1 to 3600 seconds')
     for architecture in settings["architectures"].values():
+        console = architecture.get('installed_desktop_console')
+        if console is not None and (not isinstance(console, dict)
+                or set(console) != {'preferred_file', 'device', 'parameter'}
+                or not isinstance(console['preferred_file'], str)
+                or not re.fullmatch(r'/[a-zA-Z0-9_./-]+', console['preferred_file'])
+                or '..' in console['preferred_file'].split('/')
+                or not isinstance(console['device'], str)
+                or not re.fullmatch(r'/dev/tty[0-9]+', console['device'])
+                or console['parameter'] != 'console=' + console['device'].removeprefix('/dev/')):
+            raise RuntimeConfigError('Architecture installed_desktop_console requires a preferred-console file and matching virtual console parameter')
+        boot_parameters = architecture.get('installer_boot_parameters')
+        if boot_parameters is not None and (not isinstance(boot_parameters, dict)
+                or set(boot_parameters) != {'text', 'gtk'}
+                or not all(isinstance(values, list) and all(isinstance(value, str)
+                    and re.fullmatch(r'[a-zA-Z0-9_.,:+/=-]+', value) for value in values)
+                    for values in boot_parameters.values())):
+            raise RuntimeConfigError('Architecture installer_boot_parameters must define text and gtk token lists')
+        non_pae_suffix = architecture.get("non_pae_kernel_suffix")
+        non_pae_flavors = architecture.get("non_pae_kernel_flavors")
+        if non_pae_suffix is not None and (not isinstance(non_pae_suffix, str)
+                or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", non_pae_suffix)
+                or not isinstance(non_pae_flavors, list) or not non_pae_flavors
+                or not all(isinstance(value, str) and value in settings["build"]["kernel_packages"] for value in non_pae_flavors)):
+            raise RuntimeConfigError("Non-PAE kernel metadata requires a suffix and configured kernel flavors")
         flavors = architecture.get("kernel_flavors")
         if flavors is not None and (not isinstance(flavors, list) or not flavors
                 or not all(isinstance(value, str) and value in settings["build"]["kernel_packages"] for value in flavors)):
@@ -160,6 +238,14 @@ def _validate_pipeline(settings):
             for family, values in suites.items()
         ):
             raise RuntimeConfigError("Architecture bootable_suites must map distributions to nonempty suite lists")
+        package_exclusions = architecture.get("package_exclusions_by_suite", {})
+        if not isinstance(package_exclusions, dict) or not all(
+            isinstance(suite, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", suite)
+            and isinstance(packages, list) and all(
+                isinstance(name, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name) for name in packages
+            ) for suite, packages in package_exclusions.items()
+        ):
+            raise RuntimeConfigError("Architecture package_exclusions_by_suite must map suites to package names")
     bundle = installer["bundle"]
     if type(bundle["enabled"]) is not bool:
         raise RuntimeConfigError("Installer bundle enabled must be boolean")
@@ -412,6 +498,28 @@ def _validate_pipeline(settings):
         for translations in plymouth['media_translations'].values():
             if not set(translations) <= {'media_title', 'media_hint'} or not all(isinstance(value, str) and value and not any(c in value for c in '\r\n\0') for value in translations.values()):
                 raise ValueError('Live media translations must be single-line title/hint strings')
+        graphics = plymouth["early_graphics"]
+        if type(graphics["enabled"]) is not bool:
+            raise ValueError("Early graphics enabled must be boolean")
+        for field in ("architectures", "suites"):
+            if not isinstance(graphics[field], list) or not graphics[field] or not all(
+                isinstance(value, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]*", value) for value in graphics[field]
+            ):
+                raise ValueError("Early graphics requires architecture and suite lists")
+        if not re.fullmatch(r"[a-zA-Z0-9_]+", graphics["module"]):
+            raise ValueError("Invalid early graphics module name")
+        for field in ("script", "module_config"):
+            if archive_path(graphics[field]) == ".":
+                raise ValueError("Early graphics paths must name files")
+        if not graphics["script"].startswith("etc/initramfs-tools/scripts/init-top/"):
+            raise ValueError("Early graphics script must run in init-top")
+        if not graphics["module_config"].startswith("etc/modprobe.d/"):
+            raise ValueError("Early graphics rule must be an initramfs modprobe configuration")
+        for path in [graphics["product_file"], *graphics["required_directories"]]:
+            if not isinstance(path, str) or not path.startswith("/sys/") or ".." in path.split("/"):
+                raise ValueError("Early graphics detection paths must be under sysfs")
+        if not isinstance(graphics["product"], str) or not graphics["product"] or any(c in graphics["product"] for c in "\r\n\0"):
+            raise ValueError("Early graphics product must be a single line")
         archive_path(plymouth["script_file"])
         for key, value in plymouth["visual"].items():
             if not re.fullmatch(r"[a-z_]+", key) or type(value) not in (str, int, float):

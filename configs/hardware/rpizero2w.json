@@ -1,0 +1,36 @@
+{
+  "name": "Raspberry Pi Zero 2 W",
+  "status": "experimental",
+  "notes": "Native firmware ARM64 image. Physical boot, peripherals and kernel-update testing are required. First login requires a password change.",
+  "architecture": "aarch64",
+  "bootloader": {
+    "type": "rpi-firmware",
+    "efi_size": 512
+  },
+  "partition_table": "msdos",
+  "partition_start_mib": 4,
+  "packages": [
+    "raspi-firmware",
+    "firmware-brcm80211",
+    "python3",
+    "cloud-guest-utils",
+    "e2fsprogs",
+    "network-manager",
+    "chrony"
+  ],
+  "raspberry_pi": {
+    "dtb": "bcm2837-rpi-zero-2-w.dtb",
+    "firmware_files": [
+      "bootcode.bin",
+      "start.elf",
+      "fixup.dat"
+    ],
+    "supported_distros": [
+      "debian-12",
+      "debian-13",
+      "devuan-5",
+      "devuan-6"
+    ]
+  },
+  "output_format": "img"
+}

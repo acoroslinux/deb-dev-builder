@@ -1,0 +1,10 @@
+{
+  "name": "Generic ARM64 UEFI",
+  "status": "experimental",
+  "notes": "Requires existing ARM64 UEFI firmware and kernel-supported hardware. The generic disk image still needs QEMU and physical-device boot validation; it does not provision board firmware.",
+  "architecture": "aarch64",
+  "bootloader": {
+    "type": "grub2-uefi"
+  },
+  "output_format": "img"
+}

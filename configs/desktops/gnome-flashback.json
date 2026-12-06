@@ -8,13 +8,15 @@
     "lightdm-gtk-greeter",
     "gnome-terminal",
     "gnome-power-manager",
-    "gnome-screensaver",
     "gnome-keyring",
     "libpam-gnome-keyring"
   ],
   "supported_suites": [
     "bookworm",
     "trixie",
+    "forky",
+    "testing",
+    "sid",
     "daedalus",
     "excalibur"
   ]

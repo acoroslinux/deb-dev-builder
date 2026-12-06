@@ -22,6 +22,7 @@ import logging
 from deb_dev_builder.core.runtime_config import load_runtime, architecture_settings, merge_settings, installer_storage_packages
 from deb_dev_builder.core.package_policy import installed_packages, live_removals
 from deb_dev_builder.core.build_report import write_build_report
+from .desktop_sessions import detect_session
 from .installer_audit import audit_installer_root
 
 logger = logging.getLogger("orchestrator")
@@ -73,6 +74,7 @@ class BuildOrchestrator:
         rootfs_cleanup: bool = True,
         hardware_profile: Optional[str] = None,
         vm_profile: Optional[str] = None,
+        pae: Optional[bool] = None,
     ):
         self.loader = ConfigLoader()
         global_data = self.loader.load_json(resolve_from_project(config_path))
@@ -165,6 +167,7 @@ class BuildOrchestrator:
             live_profile=self.live_profile,
             hardware_profile=self.hardware_profile,
             vm_profile=self.vm_profile,
+            pae=pae,
         )
         if self.hardware_profile and not self._bootloader_was_explicit:
             hardware_bootloader = self.config.get("hardware", {}).get("bootloader")
@@ -228,26 +231,43 @@ class BuildOrchestrator:
             if package not in packages:
                 packages.append(package)
         excluded_prefixes = tuple(arch_policy["excluded_package_prefixes"])
-        self.config["software"] = [package for package in packages if not package.startswith(excluded_prefixes)]
+        suite_exclusions = arch_policy.get("package_exclusions_by_suite", {}).get(self.config.get("suite"), [])
+        if suite_exclusions:
+            self.config["exclude_packages"] = list(dict.fromkeys([
+                *self.config.get("exclude_packages", []), *suite_exclusions,
+            ]))
+        self.config["software"] = [package for package in packages
+                                   if package.split("=", 1)[0].split(":", 1)[0] not in suite_exclusions
+                                   and not package.startswith(excluded_prefixes)]
+        from .package_policy import packages_for_image
+        self.config['software'] = packages_for_image(self.config, self.runtime)
 
     def validate(self) -> Dict[str, Any]:
         errors = []
+        from .raspberry_pi import validate_pi_config
+        try:
+            validate_pi_config(self.config)
+        except ValueError as error:
+            errors.append(str(error))
         arch_policy = architecture_settings(self.config, self.runtime)
         bootable_suites = arch_policy.get("bootable_suites", {}).get(self.config.get("base_distro"))
         kernel_flavor = self.kernel or self.runtime["cli"]["kernel"]
         kernel_flavor = self.runtime["build"]["kernel_aliases"].get(kernel_flavor, kernel_flavor)
-        if (arch_policy.get("kernel_flavors") is not None and self.di_mode == "live"
+        kernel_flavors = (arch_policy.get("non_pae_kernel_flavors") if self.config.get("pae") is False
+                          else arch_policy.get("kernel_flavors"))
+        if (kernel_flavors is not None and self.di_mode == "live"
                 and self.output_format in self.runtime["build"]["bootable_formats"]
-                and kernel_flavor not in arch_policy["kernel_flavors"]):
+                and kernel_flavor not in kernel_flavors):
             errors.append(f"Kernel flavor '{kernel_flavor}' is unavailable for {self.arch}; choose one of: "
-                          + ", ".join(arch_policy["kernel_flavors"]) + ".")
+                          + ", ".join(kernel_flavors) + ".")
         if (bootable_suites is not None
                 and self.output_format in {*self.runtime["build"]["bootable_formats"], "netboot"}
                 and self.config.get("suite") not in bootable_suites):
+            missing = ("native 32-bit kernel/installer; i386 compatibility packages alone are insufficient"
+                       if self.arch == "i386" else f"native {self.arch} archive for bootable builds")
             errors.append(
                 f"{self.arch} bootable builds for {self.config.get('base_distro')} require one of: "
-                f"{', '.join(bootable_suites)}. Suite {self.config.get('suite')} has no supported "
-                "native 32-bit kernel/installer; i386 compatibility packages alone are insufficient."
+                f"{', '.join(bootable_suites)}. Suite {self.config.get('suite')} has no supported {missing}."
             )
         if self.runtime["artifacts"]["iso"]["secure_boot"] == "require" and (
                 self.output_format != "iso" or self.config.get("bootloader_type") not in {"grub2-hybrid", "grub2-uefi"}):
@@ -402,6 +422,10 @@ class BuildOrchestrator:
             "mode": self.mode,
             "build_id": datetime.now(timezone.utc).strftime(policy["timestamp_format"]) + "-" + uuid4().hex[:8],
         }
+        if "pae" in self.config:
+            values["kernel"] += "-pae" if self.config["pae"] else "-non-pae"
+        if self.hardware_profile:
+            values['image_type'] += '-' + self.hardware_profile
         values = {key: re.sub(r"[^a-zA-Z0-9_-]+", "-", str(value)).strip("-") for key, value in values.items()}
         try:
             filename = policy["template"].format(**values)
@@ -541,6 +565,10 @@ class BuildOrchestrator:
             toolchain.mount_virtual_fs()
             chroot.mount_virtual_fs()
             apt.configure_sources_list()
+            # Board defaults must precede native firmware/kernel package hooks.
+            from .raspberry_pi import prepare_pi_root, pi_policy
+            if self.mode != 'mock' and pi_policy(self.config):
+                prepare_pi_root(self.target_root, self.config)
             local_packages = apt.prepare_package_inputs()
             apt.update_apt_cache()
 
@@ -553,8 +581,18 @@ class BuildOrchestrator:
             name_of = lambda package: package.split("=", 1)[0].split(":", 1)[0]
             live_packages = [package for package in pkgs if name_of(package) in live_candidates]
             live_packages.extend(self.config.get("live_packages", []))
+            if self.output_format in self.runtime['build']['disk_formats']:
+                live_packages = []
             apt.install_packages([package for package in pkgs if name_of(package) not in live_candidates] + local_packages)
+            apt.upgrade_installed_packages()
             system_inventory = installed_packages(self.target_root)
+            if self.output_format in self.runtime['build']['disk_formats']:
+                remaining_live = sorted({entry['Package'] for entry in system_inventory.values()} & live_candidates)
+                if remaining_live:
+                    raise BuildOrchestratorError(
+                        'Disk rootfs contains live-only packages: ' + ', '.join(remaining_live)
+                        + '. Rebuild with --clean and check package dependencies.'
+                    )
             apt.install_packages(list(dict.fromkeys(live_packages)))
             self.config["live_remove_packages"] = live_removals(system_inventory, installed_packages(self.target_root), package_policy["keep_installed"])
             self.config["package_inventory_system"] = system_inventory
@@ -625,6 +663,10 @@ class BuildOrchestrator:
             # DiskEngine builds removable boot files after hooks, without
             # probing the host filesystem or writing firmware NVRAM.
             hooks.run_stage("chroot")
+            if self.mode != "mock" and self.desktop and self.output_format in self.runtime["build"]["bootable_formats"]:
+                detect_session(self.target_root, self.config, self.runtime, require_installed=True)
+            if self.mode != 'mock' and pi_policy(self.config):
+                (self.target_root / 'run/deb-dev-builder-rpi-build').unlink(missing_ok=True)
             apt.remove_package_inputs()
             chroot.umount_virtual_fs()
             unmount_all_under(self.target_root)

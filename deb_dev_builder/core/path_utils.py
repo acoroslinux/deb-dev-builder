@@ -1,7 +1,23 @@
 from pathlib import Path
 import shutil
+import os
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def prepare_rootfs_temp_dirs(root: str | Path) -> None:
+    """Restore private chroot temporary directories after cache extraction."""
+    root = Path(root).resolve()
+    if root == Path('/'):
+        raise ValueError('Temporary-directory preparation requires an isolated rootfs')
+    for relative in ('tmp', 'var/tmp'):
+        path = root / relative
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise ValueError(f'Unsafe rootfs temporary directory: {path}')
+        path.mkdir(parents=True, exist_ok=True)
+        if os.geteuid() == 0:
+            os.chown(path, 0, 0)
+        path.chmod(0o1777)
 
 def resolve_from_project(relative_path: str | Path) -> Path:
     """Resolve a path relative to project root safely."""

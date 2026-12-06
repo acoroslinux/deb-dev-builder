@@ -128,6 +128,45 @@ def replace_initrd(path, entries, *, level=9, epoch=None):
             pending.unlink(missing_ok=True)
 
 
+def resolve_initrd_parent(entries, name):
+    """Resolve directory aliases inside the archive, without touching the host.
+
+    Keep the final component intact: inserting a file replaces that entry,
+    rather than following an existing file symlink. Absolute link targets are
+    rooted at the archive, and relative targets must not escape that root.
+    """
+    pending = archive_path(name).split('/')
+    resolved = []
+    links = 0
+    while pending:
+        component = pending.pop(0)
+        if component in {'', '.'}:
+            continue
+        if component == '..':
+            if not resolved:
+                raise ValueError(f"Initrd directory alias escapes archive root: {name}")
+            resolved.pop()
+            continue
+        candidate = '/'.join([*resolved, component])
+        entry = entries.get(candidate)
+        if pending and entry is not None:
+            if stat.S_ISLNK(entry.mode):
+                links += 1
+                if links > 40:
+                    raise ValueError(f"Initrd directory alias loop: {name}")
+                target = os.fsdecode(entry.data)
+                if not target or '\0' in target:
+                    raise ValueError(f"Invalid initrd directory alias: {candidate}")
+                if target.startswith('/'):
+                    resolved.clear()
+                pending = target.split('/') + pending
+                continue
+            if not stat.S_ISDIR(entry.mode):
+                raise ValueError(f"Initrd path descends through a non-directory: {name}")
+        resolved.append(component)
+    return archive_path('/'.join(resolved))
+
+
 def customize_initrd(path, policy, frontend, *, generated=(), epoch=None):
     entries = unpack_initrd(Path(path).read_bytes())
     if policy["enabled"]:
@@ -170,11 +209,11 @@ def customize_initrd(path, policy, frontend, *, generated=(), epoch=None):
             entries[name] = replace(entry, data=text.replace(patch["search"], patch["replace"]).encode())
     # Mandatory generated hooks win over overlays/removals/patches.
     for entry in generated:
-        name = archive_path(entry.name)
+        name = resolve_initrd_parent(entries, entry.name)
         for parent in reversed(PurePosixPath(name).parents):
             if str(parent) != ".":
                 entries.setdefault(str(parent), Entry(str(parent), b"", stat.S_IFDIR | 0o755))
-        entries[name] = entry
+        entries[name] = replace(entry, name=name)
     for name in entries:
         for parent in PurePosixPath(name).parents:
             if str(parent) in entries and not stat.S_ISDIR(entries[str(parent)].mode):

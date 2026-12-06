@@ -17,7 +17,8 @@ from .installer_lifecycle import target_header, rooted, identity_lines, live_cle
 from .installer_autologin import autologin_entries
 from .installer_crypto import select_early_unlock, validate_crypto_content, validate_keyfile_content
 from .installer_locale import locale_entries
-from .installer_grub import grub_entries
+from .installer_grub import grub_entries, bootloader_prepare_entries
+from .installer_partition import partition_media_entries
 from .installer_source import control_fields, select_udeb_records, installer_mirror, installer_udeb_suite, init_preseed, offline_package_sets
 from .installer_conffiles import ucf_preservation_hooks
 from .installer_cdrom import target_cdrom_hooks
@@ -128,6 +129,14 @@ def target_boot_hook(target, storage, packages, *, package_operations=True, rege
             lines.append("test -f " + rooted(marker))
     lines.extend(['mkdir -p "$(dirname ' + rooted(storage["validation_log"]) + ')"',
                   r"printf '%s\n' 'START installed target validation' >> " + rooted(storage["validation_log"])])
+    lines.extend([
+        'validation_progress() {',
+        '    message="$(date -u +%Y-%m-%dT%H:%M:%SZ) $*"',
+        '    printf \'%s\\n\' "$message" >&2',
+        '    printf \'%s\\n\' "$message" >> ' + rooted(storage["validation_log"]),
+        '}',
+        'validation_progress "Checking installed boot files"',
+    ])
     if packages and package_operations:
         lines.extend([
             "chroot \"$target\" " + shlex.join(["apt-get", "--yes", "--no-remove", "install", *packages]),
@@ -161,6 +170,7 @@ def target_boot_hook(target, storage, packages, *, package_operations=True, rege
     lines.extend([
         "    found=true",
         '    guest_image="/${image#"$target"/}"',
+        '    validation_progress "Listing initramfs: $guest_image"',
         "    listing=$(chroot \"$target\" " + shlex.join(storage["initramfs_list"]) + ' "$guest_image")',
     ])
     for package, paths in storage["required_initramfs_paths"].items():
@@ -187,7 +197,9 @@ def target_boot_hook(target, storage, packages, *, package_operations=True, rege
         r"        if ! printf '%s\n' " + '\"$listing\" | grep -Fxq -- ' + shlex.quote(storage["crypttab_initramfs_path"]) + "; then",
         "            echo 'Installed initramfs lacks encrypted-volume configuration' >&2; exit 1",
         "        fi",
+        '        validation_progress "Checking encrypted-volume configuration: $guest_image"',
         *validate_crypto_content(storage),
+        '        validation_progress "Checking embedded unlock keys: $guest_image"',
         *validate_keyfile_content(storage),
         "    fi",
         "done",
@@ -199,6 +211,7 @@ def target_boot_hook(target, storage, packages, *, package_operations=True, rege
     program = '$1 ~ /^linux(efi|16)?$/ { seen=1; for (i=2;i<=NF;i++) if (' + (forbidden or "0") + ') exit 1 } END { if (!seen) exit 1 }'
     lines.append('awk ' + shlex.quote(program) + ' ' + rooted(storage["grub_config"]) + ' || { echo "Invalid installed GRUB kernel entries" >&2; exit 1; }')
     lines.append(r"printf '%s\n' 'OK installed target validation' >> " + rooted(storage["validation_log"]))
+    lines.append('validation_progress "Installed target validation completed"')
     if regenerate:
         lines = [*header, *target_sysfs_scope(lines[len(header):])]
     return ("\n".join(lines) + "\n").encode()
@@ -413,6 +426,10 @@ class LiveInstallerMedia:
         script = ("\n".join(commands) + "\n").encode()
         finish = ("\n".join(target_header(target, 10)) + "\n" + restore_sources + "\n" + restore_ucf + "\nrm -f -- " + shlex.quote(str(target_apt_path)) + "\n").encode()
         generated = [Entry("preseed.cfg", content.encode(), 0o100644), *autologin_entries(self.config, runtime), *locale_entries(self.config, runtime), *grub_entries(self.config, runtime, regenerate=False), *generated_extra]
+        generated.extend(partition_media_entries(self.policy['partition_media_cleanup']))
+        bootloader_entries = bootloader_prepare_entries(self.config, runtime)
+        generated.extend(bootloader_entries)
+        bootloader_markers = [self.policy['bootloader_prepare']['marker']] if bootloader_entries else []
         layout_markers = []
         if source_root is not None:
             generated.append(Entry(self.policy['layout_hook'], copied_target_layout_script(source_root, target, self.policy), 0o100755))
@@ -430,7 +447,7 @@ class LiveInstallerMedia:
                                                              installer_storage_packages(self.config, runtime),
                                                              identity=runtime["customization"]["identity"],
                                                              plymouth=runtime["customization"]["plymouth"],
-                                                             required_markers=[self.policy["cleanup_marker"], *layout_markers, *media_markers,
+                                                             required_markers=[self.policy["cleanup_marker"], *layout_markers, *media_markers, *bootloader_markers,
                                                                  [runtime["customization"]["offline_repository"]["installer_backup_directory"] + "/.prepared",
                                                                   runtime["customization"]["offline_repository"]["restored_marker"]],
                                                                  [self.policy["ucf_preservation"]["backup_directory"] + "/.ready",

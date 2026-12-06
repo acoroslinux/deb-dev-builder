@@ -55,6 +55,49 @@ class IsolatedToolchain:
         return tool == "mmdebstrap"
 
 class TestAPTManager:
+    def test_target_update_repairs_tmp_and_rejects_stale_indexes(self, tmp_path, monkeypatch):
+        chroot = ChrootManager(tmp_path / 'target', mode='real')
+        manager = APTManager(chroot, {})
+        monkeypatch.setattr(manager, 'sync_cache_to_target', lambda: None)
+        def run(command, **options):
+            assert (chroot.target_root / 'tmp').stat().st_mode & 0o7777 == 0o1777
+            assert (chroot.target_root / 'var/tmp').stat().st_mode & 0o7777 == 0o1777
+            assert 'APT::Update::Error-Mode=any' in command
+            assert options['check'] is True
+            raise subprocess.CalledProcessError(100, command)
+        monkeypatch.setattr(chroot, 'run_in_chroot', run)
+        with pytest.raises(subprocess.CalledProcessError):
+            manager.update_apt_cache()
+
+    @pytest.mark.parametrize("release", [None, "trixie"])
+    @pytest.mark.parametrize("returncode", [0, 100])
+    def test_upgrade_refreshes_seed_packages_and_propagates_failure(self, tmp_path, monkeypatch, release, returncode):
+        chroot = ChrootManager(tmp_path / "chroot", mode="real")
+        manager = APTManager(chroot, {"apt_target_release": release})
+        calls = []
+        saved = []
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            return subprocess.CompletedProcess(command, returncode)
+
+        monkeypatch.setattr(chroot, "run_in_chroot", run)
+        monkeypatch.setattr(manager, "sync_cache_from_target", lambda: saved.append(True))
+        if returncode:
+            with pytest.raises(APTManagerError, match="upgrade failed with exit code 100"):
+                manager.upgrade_installed_packages()
+        else:
+            manager.upgrade_installed_packages()
+        command, options = calls[0]
+        assert command == ["apt-get", *(["-t", release] if release else []), "dist-upgrade", "-y", "--no-remove"]
+        assert options["env"]["DEBIAN_FRONTEND"] == "noninteractive"
+        assert saved == ([] if returncode else [True])
+
+    def test_mock_upgrade_does_not_execute_apt(self, tmp_path, monkeypatch):
+        chroot = ChrootManager(tmp_path / "chroot", mode="mock")
+        monkeypatch.setattr(chroot, "run_in_chroot", lambda *args, **kwargs: pytest.fail("Mock build executed APT"))
+        APTManager(chroot, {}).upgrade_installed_packages()
+
     def test_empty_exclusions_remove_stale_builder_preferences(self, tmp_path):
         chroot = ChrootManager(tmp_path / "chroot", mode="real")
         preferences = chroot.target_root / "etc/apt/preferences.d/99deb-dev-builder-excludes"

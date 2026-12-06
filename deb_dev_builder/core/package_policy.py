@@ -2,6 +2,16 @@
 from pathlib import Path
 
 
+def packages_for_image(config, runtime):
+    """Do not carry live-session infrastructure into preinstalled disks."""
+    packages = list(config.get('software', []))
+    if config.get('output_format') not in runtime['build']['disk_formats']:
+        return packages
+    live_only = set(runtime['build']['packages']['live_only'])
+    return [package for package in packages
+            if package.split('=', 1)[0].split(':', 1)[0] not in live_only]
+
+
 def installed_packages(root):
     status = Path(root) / "var/lib/dpkg/status"
     if not status.is_file():

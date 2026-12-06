@@ -29,8 +29,10 @@
     "live-config"
   ],
   "disk_packages": [
+    "dialog",
     "dosfstools",
     "mtools",
+    "login",
     "initramfs-tools"
   ],
   "disk_init_packages": {

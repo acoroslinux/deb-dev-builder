@@ -31,6 +31,8 @@ def test_session_selection_does_not_switch_to_an_unrelated_desktop(tmp_path):
     path.parent.mkdir(parents=True)
     path.touch()
     assert detect_session(tmp_path, {"desktop": "kde"}, load_runtime()) == "plasma"
+    with pytest.raises(ValueError, match=r"kde.*plasma\.desktop"):
+        detect_session(tmp_path, {"desktop": "kde"}, load_runtime(), require_installed=True)
 
 
 def test_explicit_session_takes_precedence_over_desktop_defaults(tmp_path):

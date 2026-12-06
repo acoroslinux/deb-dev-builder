@@ -10,11 +10,22 @@
     "efi_filename": "BOOTAA64.EFI",
     "efi_suffix": "aa64",
     "bios": false,
+    "installer_boot_parameters": {
+      "text": [],
+      "gtk": ["console=tty1"]
+    },
+    "installed_desktop_console": {
+      "preferred_file": "/var/run/console-preferred",
+      "device": "/dev/tty1",
+      "parameter": "console=tty1"
+    },
     "iso_packages": [
+      "dialog",
       "grub-efi-arm64-bin"
     ],
     "disk_grub_package": "grub-efi-arm64-bin",
     "excluded_package_prefixes": [
+      "xserver-xorg-video-vmware",
       "grub-pc",
       "grub-efi-amd64",
       "grub-efi-ia32",

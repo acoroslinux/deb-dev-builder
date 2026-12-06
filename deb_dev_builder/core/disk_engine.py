@@ -7,6 +7,7 @@ from typing import Dict, Any, Optional
 import logging
 from deb_dev_builder.core.runtime_config import load_runtime, architecture_settings
 from deb_dev_builder.core.path_utils import resolve_output_path
+from .raspberry_pi import pi_policy, read_settings, sync_pi_boot, validate_pi_config
 
 logger = logging.getLogger("disk_engine")
 
@@ -95,6 +96,7 @@ class DiskEngine:
             mock_path.touch()
             return mock_path
 
+        validate_pi_config(self.config)
         self._validate_platform_files()
         self._configure_fstab()
 
@@ -122,6 +124,8 @@ class DiskEngine:
         (self.target_root / ".autorelabel").touch()
 
         fs_type = self.config.get("fs_type", self.runtime["cli"]["filesystem"])
+        pi = read_settings(self.target_root) if pi_policy(self.config) else None
+        root_uuid_options = ['-U', pi['root_uuid']] if pi else []
 
         # Build root image directly from directory
         if self.toolchain:
@@ -135,7 +139,7 @@ class DiskEngine:
                 self.toolchain.run_in_build_host(["mkfs.xfs", "-f", "-L", "ROOTFS", str(root_img)], check=True)
                 self._populate_mounted_filesystem(root_img)
             else:
-                self.toolchain.run_in_build_host(["mke2fs", "-t", "ext4", "-L", "ROOTFS", "-d", str(self.target_root), str(root_img)], check=True)
+                self.toolchain.run_in_build_host(["mke2fs", "-t", "ext4", "-L", "ROOTFS", *root_uuid_options, "-d", str(self.target_root), str(root_img)], check=True)
         else:
             subprocess.run(["truncate", "-s", f"{rootfs_size}M", str(root_img)], check=True)
             if fs_type == "btrfs":
@@ -147,7 +151,7 @@ class DiskEngine:
                 subprocess.run(["mkfs.xfs", "-f", "-L", "ROOTFS", str(root_img)], check=True)
                 self._populate_mounted_filesystem(root_img)
             else:
-                subprocess.run(["mke2fs", "-t", "ext4", "-L", "ROOTFS", "-d", str(self.target_root), str(root_img)], check=True)
+                subprocess.run(["mke2fs", "-t", "ext4", "-L", "ROOTFS", *root_uuid_options, "-d", str(self.target_root), str(root_img)], check=True)
 
         # Update rootfs_size because mkfs.btrfs -r dynamically expands the file size!
         rootfs_size = (root_img.stat().st_size // (1024 * 1024)) + self.policy["root_extra_mib"]
@@ -155,15 +159,21 @@ class DiskEngine:
         total_size = rootfs_size + efi_size + partition_start + self.policy["partition_slack_mib"]
         bios = self._uses_bios()
         root_end = f"{total_size - 2}MiB" if bios else "100%"
+        partition_table = self.config.get('hardware', {}).get('partition_table', 'gpt')
+        if partition_table not in {'gpt', 'msdos'} or (partition_table == 'msdos' and not pi):
+            raise DiskEngineError('MBR layout is currently supported only for native Raspberry Pi images')
+        boot_name, boot_flag = ('primary', 'boot') if pi else ('ESP', 'esp')
+        fat_options = ['-i', pi['boot_id']] if pi else []
+        boot_label = 'BOOT' if pi else 'EFI'
 
         logger.info(f"Generating FAT32 EFI filesystem ({efi_size} MB)...")
         # Create FAT image
         if self.toolchain:
             self.toolchain.run_in_build_host(["truncate", "-s", f"{efi_size}M", str(efi_img)], check=True)
-            self.toolchain.run_in_build_host(["mkfs.fat", "-F", "32", "-n", "EFI", str(efi_img)], check=True)
+            self.toolchain.run_in_build_host(["mkfs.fat", "-F", "32", "-n", boot_label, *fat_options, str(efi_img)], check=True)
         else:
             subprocess.run(["truncate", "-s", f"{efi_size}M", str(efi_img)], check=True)
-            subprocess.run(["mkfs.fat", "-F", "32", "-n", "EFI", str(efi_img)], check=True)
+            subprocess.run(["mkfs.fat", "-F", "32", "-n", boot_label, *fat_options, str(efi_img)], check=True)
 
         # Copy files to FAT image using mcopy
         for staged_item in sorted((self.workdir / "efi_tmp").iterdir()):
@@ -176,18 +186,18 @@ class DiskEngine:
         logger.info(f"Building partitioned disk image ({total_size} MB)...")
         if self.toolchain:
             self.toolchain.run_in_build_host(["dd", "if=/dev/zero", f"of={out_path}", "bs=1M", f"count={total_size}", "status=none"], check=True)
-            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "mktable", "gpt"], check=True)
-            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "mkpart", "ESP", "fat32", f"{partition_start}MiB", f"{efi_size+partition_start}MiB"], check=True)
-            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "set", "1", "esp", "on"], check=True)
+            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "mktable", partition_table], check=True)
+            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "mkpart", boot_name, "fat32", f"{partition_start}MiB", f"{efi_size+partition_start}MiB"], check=True)
+            self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "set", "1", boot_flag, "on"], check=True)
             self.toolchain.run_in_build_host(["parted", "-s", str(out_path), "mkpart", "primary", fs_type, f"{efi_size+partition_start}MiB", root_end], check=True)
             # Inject partitions
             self.toolchain.run_in_build_host(["dd", f"if={efi_img}", f"of={out_path}", "bs=1M", f"seek={partition_start}", "conv=notrunc", "status=none"], check=True)
             self.toolchain.run_in_build_host(["dd", f"if={root_img}", f"of={out_path}", "bs=1M", f"seek={efi_size+partition_start}", "conv=notrunc", "status=none"], check=True)
         else:
             subprocess.run(["dd", "if=/dev/zero", f"of={out_path}", "bs=1M", f"count={total_size}", "status=none"], check=True)
-            subprocess.run(["parted", "-s", str(out_path), "mktable", "gpt"], check=True)
-            subprocess.run(["parted", "-s", str(out_path), "mkpart", "ESP", "fat32", f"{partition_start}MiB", f"{efi_size+partition_start}MiB"], check=True)
-            subprocess.run(["parted", "-s", str(out_path), "set", "1", "esp", "on"], check=True)
+            subprocess.run(["parted", "-s", str(out_path), "mktable", partition_table], check=True)
+            subprocess.run(["parted", "-s", str(out_path), "mkpart", boot_name, "fat32", f"{partition_start}MiB", f"{efi_size+partition_start}MiB"], check=True)
+            subprocess.run(["parted", "-s", str(out_path), "set", "1", boot_flag, "on"], check=True)
             subprocess.run(["parted", "-s", str(out_path), "mkpart", "primary", fs_type, f"{efi_size+partition_start}MiB", root_end], check=True)
             subprocess.run(["dd", f"if={efi_img}", f"of={out_path}", "bs=1M", f"seek={partition_start}", "conv=notrunc", "status=none"], check=True)
             subprocess.run(["dd", f"if={root_img}", f"of={out_path}", "bs=1M", f"seek={efi_size+partition_start}", "conv=notrunc", "status=none"], check=True)
@@ -265,6 +275,10 @@ class DiskEngine:
             runner(["umount", str(mountpoint)], check=True)
 
     def _stage_boot_files(self) -> None:
+        if pi_policy(self.config):
+            sync_pi_boot(self.target_root, require_mount=False)
+            shutil.copytree(self.target_root / 'boot/firmware', self.workdir / 'efi_tmp', dirs_exist_ok=True)
+            return
         # Copy EFI bootloader into FAT image using mtools
         # First, ensure we have the EFI files
         efi_boot_dir = self.workdir / "efi_tmp" / "EFI" / "BOOT"
@@ -375,15 +389,26 @@ options root=LABEL=ROOTFS rw {kernel_params}
                 if grub.exists():
                     shutil.copy2(grub, efi_boot_dir / f"grub{efi_arch}.efi")
 
-            # Create basic grub.cfg for disk image boot
+            # Keep both entries on the same kernel and root filesystem.
             grub_cfg = self.workdir / "efi_tmp" / "EFI" / "debian" / "grub.cfg"
             grub_cfg.parent.mkdir(parents=True, exist_ok=True)
 
-            grub_cfg.write_text(f"""
+            recovery_params = " ".join(
+                option for option in kernel_params.split() if option not in {"quiet", "splash"}
+            )
+            grub_cfg.write_text(f"""insmod part_gpt
 search --no-floppy --set=root --label ROOTFS
+set default=0
+set timeout_style=menu
+set timeout=15
 
 menuentry "Debian Linux" {{
     linux /boot/{vmlinuz} root=LABEL=ROOTFS rw {kernel_params}
+    initrd /boot/{initrd}
+}}
+
+menuentry "Debian Linux (recovery mode)" {{
+    linux /boot/{vmlinuz} root=LABEL=ROOTFS rw {recovery_params} single
     initrd /boot/{initrd}
 }}
 """)
@@ -436,12 +461,20 @@ root_mounted=1
 
     def _kernel_files(self) -> tuple[str, str]:
         boot = self.target_root / "boot"
-        version_key = lambda path: tuple((1, int(part)) if part.isdigit() else (0, part)
-                                         for part in re.split(r"(\d+)", path.name))
-        for kernel in sorted(boot.glob("vmlinuz-*"), key=version_key, reverse=True):
+        kernels = list(boot.glob("vmlinuz-*"))
+        if self.arch_policy["efi_target"] == "riscv64-efi":
+            kernels.extend(boot.glob("vmlinux-*"))
+
+        def version_key(path: Path):
+            version = path.name.split("-", 1)[1]
+            return tuple((1, int(part)) if part.isdigit() else (0, part)
+                         for part in re.split(r"(\d+)", version))
+
+        for kernel in sorted(kernels, key=version_key, reverse=True):
             if kernel.name.endswith(".old") or "rescue" in kernel.name:
                 continue
-            initrd = boot / f"initrd.img-{kernel.name.removeprefix('vmlinuz-')}"
+            version = kernel.name.split("-", 1)[1]
+            initrd = boot / f"initrd.img-{version}"
             if kernel.is_file() and initrd.is_file():
                 return kernel.name, initrd.name
         if (boot / "vmlinuz").is_file() and (boot / "initrd.img").is_file():
@@ -454,7 +487,15 @@ root_mounted=1
         fstab = etc / "fstab"
         lines = fstab.read_text().splitlines() if fstab.is_file() else []
         lines = [line for line in lines if line.lstrip().startswith("#")
-                 or len(line.split()) < 2 or line.split()[1] not in {"/", "/boot/efi"}]
+                 or len(line.split()) < 2 or line.split()[1] not in ({"/", "/boot/efi", "/boot/firmware"} if pi_policy(self.config) else {"/", "/boot/efi"})]
+        if pi_policy(self.config):
+            pi = read_settings(self.target_root)
+            boot_uuid = pi['boot_id'][:4] + '-' + pi['boot_id'][4:]
+            lines += [f'UUID={pi["root_uuid"]} / ext4 defaults,noatime 0 1',
+                      f'UUID={boot_uuid} /boot/firmware vfat defaults,umask=0077 0 2']
+            fstab.write_text('\n'.join(lines) + '\n')
+            (self.target_root / 'boot/firmware').mkdir(parents=True, exist_ok=True)
+            return
         fs_type = self.config.get("fs_type", self.runtime["cli"]["filesystem"])
         lines += [f"LABEL=ROOTFS / {fs_type} defaults 0 {2 if fs_type == 'ext4' else 0}",
                   "LABEL=EFI /boot/efi vfat defaults,umask=0077 0 2"]

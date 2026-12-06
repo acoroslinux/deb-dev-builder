@@ -4,6 +4,10 @@
   "aliases": [],
   "kernel_suffix": "riscv64",
   "image": {
+    "bootable_suites": {
+      "debian": ["trixie", "forky", "testing", "sid"],
+      "devuan": ["excalibur", "freia", "ceres"]
+    },
     "efi_target": "riscv64-efi",
     "efi_filename": "BOOTRISCV64.EFI",
     "efi_suffix": "riscv64",
@@ -13,6 +17,7 @@
     ],
     "disk_grub_package": "grub-efi-riscv64-bin",
     "excluded_package_prefixes": [
+      "xserver-xorg-video-vmware",
       "grub-pc",
       "grub-efi-amd64",
       "grub-efi-ia32",

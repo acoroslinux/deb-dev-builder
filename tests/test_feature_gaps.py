@@ -258,11 +258,20 @@ def test_grub_disk_builds_a_standalone_loader_without_host_filesystem_probing(tm
             Path(command[command.index("-o") + 1]).write_bytes(b"standalone EFI")
     engine = DiskEngine(tmp_path / "work", tmp_path / "root", "disk", {
         "dpkg_arch": "arm64", "bootloader": {"type": "grub2-uefi"},
+        "boot": {"kernel_params": "quiet splash console=ttyAMA0"},
     }, "real", Toolchain())
     engine._stage_boot_files()
     assert calls[0][:3] == ["grub-mkstandalone", "-O", "arm64-efi"]
     assert (tmp_path / "work/efi_tmp/EFI/BOOT/BOOTAA64.EFI").is_file()
-    assert (boot / "grub/grub.cfg").is_file()
+    config = (boot / "grub/grub.cfg").read_text()
+    assert config.startswith("insmod part_gpt\nsearch ")
+    assert "set default=0\nset timeout_style=menu\nset timeout=15\n" in config
+    normal, recovery = config.split('menuentry "Debian Linux (recovery mode)"')
+    assert "root=LABEL=ROOTFS rw quiet splash console=ttyAMA0" in normal
+    assert "root=LABEL=ROOTFS rw console=ttyAMA0 single" in recovery
+    assert "quiet" not in recovery and "splash" not in recovery
+    assert "initrd /boot/initrd.img-6.12" in recovery
+    assert (tmp_path / "work/efi_tmp/EFI/BOOT/grub.cfg").read_text() == config
 
 
 @pytest.mark.parametrize("fail_install", [False, True])

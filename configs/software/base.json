@@ -1,6 +1,7 @@
 {
   "packages": [
     "user-setup",
+    "passwd",
     "sudo",
     "bash",
     "coreutils",

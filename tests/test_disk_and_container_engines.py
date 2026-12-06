@@ -37,6 +37,28 @@ def test_mock_container_engine(tmp_path):
     assert isinstance(result, Path)
     assert result.name == "test-container.oci.tar"
 
+
+def test_riscv64_disk_selects_newest_kernel_with_matching_initramfs(tmp_path):
+    root = tmp_path / "root"
+    boot = root / "boot"
+    boot.mkdir(parents=True)
+    for filename in (
+        "vmlinux-6.12.118+deb13-riscv64",
+        "initrd.img-6.12.118+deb13-riscv64",
+        "vmlinuz-6.12.99+deb13-riscv64",
+        "initrd.img-6.12.99+deb13-riscv64",
+        "vmlinux-6.12.119+deb13-riscv64",
+    ):
+        (boot / filename).touch()
+
+    engine = DiskEngine(tmp_path / "work", root, "riscv64", {"dpkg_arch": "riscv64"}, "real")
+
+    assert engine._kernel_files() == (
+        "vmlinux-6.12.118+deb13-riscv64",
+        "initrd.img-6.12.118+deb13-riscv64",
+    )
+
+
 @pytest.mark.parametrize("image_format", ["img", "qcow2", "vdi", "vmdk"])
 def test_mock_disk_output_formats_and_absolute_paths(tmp_path, image_format):
     engine = DiskEngine(tmp_path / "work", tmp_path / "root", str(tmp_path / "artifacts" / "machine.iso"), {}, "mock")

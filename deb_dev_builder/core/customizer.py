@@ -17,11 +17,13 @@ from .runtime_config import installer_storage_packages
 from .installer_grub import grub_lines
 from .installer_lifecycle import target_header
 from .plymouth_theme import render_theme_script
+from .early_graphics import configure_early_graphics
 from .live_media import configure_live_media
 from .session_audio import configure_session_audio
 from .desktop_integration import configure_desktop_integration
 from .path_utils import rootfs_destination
-from .calamares_compat import configure_legacy_modules
+from .calamares_compat import configure_legacy_modules, configure_target_unmount
+from .raspberry_pi import pi_policy, configure_pi_target
 
 logger = logging.getLogger("customizer")
 
@@ -55,7 +57,7 @@ class SystemCustomizer:
                     self.chroot.run_in_chroot(["groupadd", "-f", str(group)], check=False)
 
             self.chroot.run_in_chroot(["groupadd", "-f", user_policy["autologin_group"]], check=False)
-            login_groups = ",".join([*groups, user_policy["autologin_group"]])
+            login_groups = ",".join(groups if pi_policy(self.config) else [*groups, user_policy["autologin_group"]])
             create_user = self.chroot.run_in_chroot(["useradd", "-m", "-s", user_policy["shell"], "-G", login_groups, str(live_user)], check=False)
             if create_user.returncode != 0:
                 self.chroot.run_in_chroot(["usermod", "-G", login_groups, str(live_user)], check=True)
@@ -214,7 +216,7 @@ class SystemCustomizer:
         return detect_session(self.target_root, self.config, self.runtime)
 
     def configure_autologin(self):
-        if self.chroot.mode == "mock":
+        if self.chroot.mode == "mock" or pi_policy(self.config):
             return
         policy = self.runtime["desktop"]
         managers = policy["display_managers"]
@@ -308,6 +310,7 @@ class SystemCustomizer:
         if self.chroot.mode == "mock":
             return
         policy = self.runtime["customization"]["plymouth"]
+        configure_early_graphics(self.target_root, self.config, self.runtime)
         theme_dir = self.target_root / policy["directory"]
         if not theme_dir.is_dir():
             return
@@ -410,6 +413,7 @@ class SystemCustomizer:
                                          "kernel_params": [*grub_policy["kernel_parameters"], *grub_policy["plymouth_parameters"]]}, indent=2) + "\n")
 
         configure_legacy_modules(self.target_root, self.runtime["build"]["installer_audit"]["module_directories"])
+        configure_target_unmount(self.target_root, self.config, self.runtime)
 
         write_artifact("prepare_script", prepare_target_script(self.runtime).decode(), 0o755)
         write_artifact("keyfile_script", keyfile_unlock_script(self.runtime["build"]["installer_storage"]).decode(), 0o755)
@@ -503,28 +507,23 @@ class SystemCustomizer:
             icon.write_text(entry, encoding="utf-8")
             icon.chmod(0o755)
 
-        # shellprocess runs in the live environment with every path rooted in
-        # Calamares' installed target. Never remove anything from the live root.
+        # Keep shell variables in an external script: shellprocess substitutes
+        # dollar-prefixed names before invoking the shell, even inside quotes.
         def rooted(value):
-            return '"$target_root"/' + shlex.quote(str(relative_path(value)))
+            return '"$target"/' + shlex.quote(str(relative_path(value)))
 
-        # Each shellprocess command runs in a fresh shell. Resolve either
-        # Calamares root placeholder in every command, then guard the target.
-        def with_root(command):
-            return ('target_root="${ROOT}"; [ -n "$target_root" ] || target_root="@@ROOT@@"; '
-                    'test -n "$target_root" && test "$target_root" != / && '
-                    'test -d "$target_root/etc" && ' + command)
-
-        commands = []
+        commands = target_header()
         artifacts = [policy[key] for key in ("autostart_launcher", "helper_script", "application_launcher", "polkit_rule",
-                                             "prepare_script", "keyfile_script", "validate_script")]
+                                             "prepare_script", "keyfile_script", "validate_script", "cleanup_script")]
         artifacts.append(self.runtime["customization"]["offline_repository"]["source_file"])
-        commands.append(with_root("rm -f -- " + " ".join(rooted(path) for path in artifacts)))
+        commands.append("rm -f -- " + " ".join(rooted(path) for path in artifacts))
         for search_root in policy["cleanup_search_roots"]:
             path = rooted(search_root)
-            commands.append(with_root(f"if [ -d {path} ]; then find {path} -type f -name {shlex.quote(filename)} -delete; fi"))
+            commands.append(f"if [ -d {path} ]; then find {path} -type f -name {shlex.quote(filename)} -delete; fi")
+        write_artifact("cleanup_script", "\n".join(commands) + "\n", 0o755)
+        command = shlex.quote("/" + policy["cleanup_script"]) + ' "${ROOT}" "@@ROOT@@"'
         cleanup = {"dontChroot": True, "timeout": policy["cleanup_timeout"],
-                   "i18n": policy["cleanup_i18n"], "script": commands}
+                   "i18n": policy["cleanup_i18n"], "script": [command]}
         write_artifact("cleanup_config", json.dumps(cleanup, indent=2, ensure_ascii=False) + "\n")
 
     def configure_branding(self):
@@ -624,6 +623,17 @@ class SystemCustomizer:
                 initrd_files = list((self.target_root / "boot").glob("initrd.img-*"))
                 if kernel_files and not initrd_files:
                     raise RuntimeError("no initrd.img-* was produced for the installed kernel")
+                if self.config.get("output_format") in self.runtime["build"]["disk_formats"]:
+                    for initrd in initrd_files:
+                        version = initrd.name.removeprefix("initrd.img-")
+                        if not initrd.is_file() or not (initrd.parent / f"vmlinuz-{version}").is_file():
+                            continue
+                        listing = self.chroot.run_in_chroot(
+                            ["lsinitramfs", f"/boot/{initrd.name}"],
+                            capture_output=True, text=True,
+                        )
+                        if not any(path.removeprefix("./") == "init" for path in listing.stdout.splitlines()):
+                            raise RuntimeError(f"{initrd.name} lacks /init and cannot boot from disk")
             except Exception as e:
                 logger.error("Could not update initramfs: %s", e)
                 raise
@@ -683,6 +693,7 @@ class SystemCustomizer:
             self.configure_offline_repository()
         self.configure_machine_id()
         self.fix_home_permissions()
+        configure_pi_target(self.chroot, self.config, self.runtime)
 
     def configure_offline_repository(self):
         """Configure the live session's local APT source from its JSON policy."""

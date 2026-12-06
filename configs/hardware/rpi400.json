@@ -1,0 +1,35 @@
+{
+  "name": "Raspberry Pi 400",
+  "status": "experimental",
+  "notes": "Native firmware ARM64 image. Physical boot, peripherals and kernel-update testing are required. First login requires a password change.",
+  "architecture": "aarch64",
+  "bootloader": {
+    "type": "rpi-firmware",
+    "efi_size": 512
+  },
+  "partition_table": "msdos",
+  "partition_start_mib": 4,
+  "packages": [
+    "raspi-firmware",
+    "firmware-brcm80211",
+    "python3",
+    "cloud-guest-utils",
+    "e2fsprogs",
+    "network-manager",
+    "chrony"
+  ],
+  "raspberry_pi": {
+    "dtb": "bcm2711-rpi-400.dtb",
+    "firmware_files": [
+      "start4.elf",
+      "fixup4.dat"
+    ],
+    "supported_distros": [
+      "debian-12",
+      "debian-13",
+      "devuan-5",
+      "devuan-6"
+    ]
+  },
+  "output_format": "img"
+}

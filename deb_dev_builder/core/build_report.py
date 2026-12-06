@@ -41,6 +41,12 @@ def write_build_report(artifact, config, runtime, root, mode, toolchain=None):
         "tools": versions,
         "validation": {"artifact_created": True, "boot_tested": False, "installation_tested": False},
     }
+    if config.get('hardware_profile'):
+        report['hardware'] = {'profile': config['hardware_profile'],
+                              'status': config.get('hardware', {}).get('status', 'experimental')}
+        evidence = Path(root) / 'var/lib/deb-dev-builder/rpi-boot.json'
+        if config.get('hardware', {}).get('raspberry_pi') and evidence.is_file():
+            report['hardware']['boot_files'] = json.loads(evidence.read_text())
     destination = artifact.with_name(artifact.name + policy["suffix"])
     pending = None
     try:

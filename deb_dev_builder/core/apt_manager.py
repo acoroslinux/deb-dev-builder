@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional
 import logging
 from deb_dev_builder.core.runtime_config import load_runtime
 from deb_dev_builder.core.chroot_manager import ChrootManager
-from deb_dev_builder.core.path_utils import resolve_from_project
+from deb_dev_builder.core.path_utils import resolve_from_project, prepare_rootfs_temp_dirs
 
 logger = logging.getLogger("apt_manager")
 
@@ -418,8 +418,28 @@ class APTManager:
     def update_apt_cache(self):
         if self.chroot.mode == "mock":
             return
+        prepare_rootfs_temp_dirs(self.target_root)
         self.sync_cache_to_target()
-        self.chroot.run_in_chroot(["apt-get", "update", "-y"], env={"DEBIAN_FRONTEND": "noninteractive"})
+        self.chroot.run_in_chroot(["apt-get", "update", "-y", "-o", "APT::Update::Error-Mode=any"],
+                                  check=True, env={"DEBIAN_FRONTEND": "noninteractive"})
+
+    def upgrade_installed_packages(self):
+        """Refresh installed packages, including packages restored from a seed."""
+        if self.chroot.mode == "mock":
+            return
+        logger.info("Updating installed packages from the configured APT repositories...")
+        command = ["apt-get"]
+        if self.config.get("apt_target_release"):
+            command.extend(["-t", self.config["apt_target_release"]])
+        # Allow dependency transitions but fail rather than remove image packages.
+        command.extend(["dist-upgrade", "-y", "--no-remove"])
+        result = self.chroot.run_in_chroot(
+            command, check=False,
+            env={"DEBIAN_FRONTEND": "noninteractive", "NEEDRESTART_MODE": "a"},
+        )
+        if result.returncode != 0:
+            raise APTManagerError(f"APT package upgrade failed with exit code {result.returncode}")
+        self.sync_cache_from_target()
 
     def prepare_package_inputs(self):
         """Register multiarch and a temporary local APT repository in the target."""

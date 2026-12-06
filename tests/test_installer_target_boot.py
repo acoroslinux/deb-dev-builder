@@ -122,6 +122,10 @@ def test_calamares_validation_uses_explicit_target_without_reinstalling_or_rebui
                             env={**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]})
     assert result.returncode == 0, result.stderr.decode()
     assert not (target / storage["cryptsetup_config"]["path"]).exists()
+    progress = (target / storage["validation_log"]).read_text()
+    assert "Listing initramfs: /boot/initrd.img-test" in progress
+    assert "OK installed target validation" in progress
+    assert "Installed target validation completed" in result.stderr.decode()
 
 
 def test_conffile_policy_preserves_config_without_changing_package_authentication():

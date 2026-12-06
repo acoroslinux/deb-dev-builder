@@ -50,9 +50,10 @@ def test_invalid_architecture_suite_policy_is_rejected():
 
 
 @pytest.mark.parametrize('distro', ['debian-12', 'devuan-5'])
-def test_32_bit_live_iso_mock_pipeline(tmp_path, distro):
+@pytest.mark.parametrize('pae', [True, False])
+def test_32_bit_live_iso_mock_pipeline(tmp_path, distro, pae):
     build = BuildOrchestrator(arch='i686', distro=distro, variant='live', desktop='xfce',
-                              with_calamares=True, with_debian_installer=True, mode='mock', hooks_enabled=False)
+                              with_calamares=True, with_debian_installer=True, mode='mock', hooks_enabled=False, pae=pae)
     build.workdir = tmp_path / 'work'
     build.target_root = build.workdir / 'chroot'
     artifact = build.build(output_name=str(tmp_path / 'test-i386'))
@@ -74,3 +75,64 @@ def test_i386_kernel_flavors_match_available_native_metapackages(distro, flavor,
     assert result['valid'] is valid
     if not valid:
         assert any("Kernel flavor 'cloud' is unavailable for i386" in error for error in result['errors'])
+
+
+@pytest.mark.parametrize('distro', ['debian-12', 'devuan-5'])
+@pytest.mark.parametrize('pae,suffix', [(None, '686-pae'), (True, '686-pae'), (False, '686')])
+def test_build_time_pae_selection_controls_kernel_headers_and_artifact_name(distro, pae, suffix):
+    build = BuildOrchestrator(arch='i686', distro=distro, desktop='xfce', pae=pae, with_debian_installer=True)
+    assert build.validate()['valid']
+    config = build.config
+    assert config['pae'] is (pae is not False)
+    assert config['kernel_suffix'] == suffix
+    kernels = {package for package in config['software'] if package.startswith(('linux-image-', 'linux-headers-'))}
+    assert kernels == {f'linux-image-{suffix}', f'linux-headers-{suffix}'}
+    tag = 'pae' if pae is not False else 'non-pae'
+    assert f'-generic-{tag}-' in build._artifact_output_name()
+    assert {'pae', 'kernel_suffix'} <= set(build.runtime['build']['report']['configuration_fields'])
+
+
+def test_non_pae_rejects_unavailable_rt_kernel():
+    build = BuildOrchestrator(arch='i686', distro='debian-12', kernel='rt', pae=False)
+    assert not build.validate()['valid']
+
+
+@pytest.mark.parametrize('pae', [True, False])
+def test_pae_flag_is_rejected_on_64_bit_architectures(pae):
+    from deb_dev_builder.core.config_loader import ConfigLoaderError
+    with pytest.raises(ConfigLoaderError, match='only available for i386/i686'):
+        BuildOrchestrator(arch='amd64', distro='debian-12', pae=pae)
+
+
+def test_global_pae_default_and_explicit_cli_precedence(tmp_path):
+    import json
+    source = tmp_path / 'global.json'
+    source.write_text(json.dumps({'pae': False}))
+    for explicit, expected in [(None, False), (True, True), (False, False)]:
+        build = BuildOrchestrator(arch='i686', distro='debian-12', config_path=str(source), pae=explicit)
+        assert build.config['pae'] is expected
+
+
+@pytest.mark.parametrize('arguments,expected', [([], None), (['--pae'], True), (['--no-pae'], False)])
+def test_cli_passes_optional_pae_selection(monkeypatch, arguments, expected):
+    import cli
+    captured = {}
+    class Build:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+        def validate(self):
+            return {'valid': True}
+    monkeypatch.setattr(cli, 'BuildOrchestrator', Build)
+    monkeypatch.setattr('sys.argv', ['cli.py', 'i686', '--distro', 'debian-12', '--validate', *arguments])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 0
+    assert captured['pae'] is expected
+
+
+def test_cli_pae_options_are_mutually_exclusive(monkeypatch):
+    import cli
+    monkeypatch.setattr('sys.argv', ['cli.py', 'i686', '--pae', '--no-pae', '--validate'])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2

@@ -70,6 +70,43 @@ def test_d_i_grub_hook_selects_theme_and_updates_installed_menu(tmp_path, regene
     assert Path(entry.name).name < '14zz-deb-dev-target-boot'
 
 
+@pytest.mark.parametrize('preferred', ['/dev/tty1', '/dev/ttyAMA0', None])
+@pytest.mark.parametrize('existing', ['', 'GRUB_CMDLINE_LINUX="console=ttyAMA0,115200"\n',
+                                      'GRUB_CMDLINE_LINUX_DEFAULT="quiet console=ttyS0"\n'])
+def test_arm64_installed_console_follows_display_selection_without_overriding_serial(tmp_path, preferred, existing):
+    root = tmp_path / 'target'
+    defaults = root / 'etc/default/grub'
+    defaults.parent.mkdir(parents=True)
+    defaults.write_text(existing)
+    (root / 'sys/dev/block').mkdir(parents=True)
+    config = {'architecture': 'aarch64', 'dpkg_arch': 'arm64', 'desktop': 'xfce',
+              'runtime': {'installer': {'target_root': str(root)}}}
+    runtime = load_runtime(config)
+    preferred_file = tmp_path / 'console-preferred'
+    runtime['architectures']['aarch64']['installed_desktop_console']['preferred_file'] = str(preferred_file)
+    if preferred is not None:
+        preferred_file.write_text(preferred + ' \n')
+    tools = tmp_path / 'tools'
+    tools.mkdir()
+    chroot = tools / 'chroot'
+    chroot.write_text('#!/bin/sh\nexit 0\n')
+    chroot.chmod(0o755)
+    # Native d-i writes a trailing space, which is not removed by command
+    # substitution. Exercise exactly that format on both first run and retry.
+    entry, = grub_entries(config, runtime, regenerate=False)
+    env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH']}
+    for _ in range(2):
+        subprocess.run(['sh', '-e'], input=entry.data, env=env, check=True)
+    selected = subprocess.check_output(['sh', '-ec', '. "$1"; printf "%s %s" "${GRUB_CMDLINE_LINUX-}" "$GRUB_CMDLINE_LINUX_DEFAULT"',
+                                        'check', str(defaults)], text=True)
+    assert selected.count('console=tty1') == int(preferred == '/dev/tty1' and not existing)
+    if existing:
+        assert ('console=ttyAMA0,115200' if 'ttyAMA0' in existing else 'console=ttyS0') in selected
+    # Server installs must not inherit a desktop console policy.
+    server, = grub_entries({**config, 'desktop': None}, runtime, regenerate=False)
+    assert str(preferred_file).encode() not in server.data
+
+
 def test_live_iso_uses_plymouth_arguments_when_theme_is_available(tmp_path):
     root = tmp_path / 'root'
     root.mkdir()

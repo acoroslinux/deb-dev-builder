@@ -1,17 +1,35 @@
 {
-  "name": "Raspberry Pi 4",
+  "name": "Raspberry Pi 4 B",
   "status": "experimental",
-  "notes": "Requires Raspberry Pi firmware and U-Boot artifacts not supplied by this project.",
-    "architecture": "aarch64",
-    "bootloader": {
-        "type": "u-boot-rpi4"
-    },
-    "firmware_tree": "/boot/firmware",
-    "required_files": [
-        "/boot/firmware/config.txt",
-        "/boot/firmware/start4.elf",
-        "/boot/firmware/fixup4.dat",
-        "/boot/firmware/u-boot.bin"
+  "notes": "Native firmware ARM64 image. Physical boot, peripherals and kernel-update testing are required. First login requires a password change.",
+  "architecture": "aarch64",
+  "bootloader": {
+    "type": "rpi-firmware",
+    "efi_size": 512
+  },
+  "partition_table": "msdos",
+  "partition_start_mib": 4,
+  "packages": [
+    "raspi-firmware",
+    "firmware-brcm80211",
+    "python3",
+    "cloud-guest-utils",
+    "e2fsprogs",
+    "network-manager",
+    "chrony"
+  ],
+  "raspberry_pi": {
+    "dtb": "bcm2711-rpi-4-b.dtb",
+    "firmware_files": [
+      "start4.elf",
+      "fixup4.dat"
     ],
-    "output_format": "img"
+    "supported_distros": [
+      "debian-12",
+      "debian-13",
+      "devuan-5",
+      "devuan-6"
+    ]
+  },
+  "output_format": "img"
 }

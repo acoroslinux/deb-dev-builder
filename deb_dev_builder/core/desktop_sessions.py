@@ -16,7 +16,7 @@ def session_candidates(config, runtime):
     return list(policy["session_candidates"].get(name.lower(), [alias]))
 
 
-def detect_session(root, config, runtime):
+def detect_session(root, config, runtime, *, require_installed=False):
     policy = runtime["desktop"]
     candidates = session_candidates(config, runtime)
     for name in candidates:
@@ -27,6 +27,11 @@ def detect_session(root, config, runtime):
     # desktop was selected. Empty roots used by mock/configuration runs still
     # receive the selected desktop's normal session name.
     if candidates:
+        if require_installed:
+            expected = ', '.join(name + '.desktop' for name in candidates)
+            raise ValueError(
+                f"Desktop {config.get('desktop')!r} requires an installed login session matching {expected}"
+            )
         return candidates[0]
     for directory in policy["session_directories"]:
         for entry in sorted((root / directory).glob("*.desktop")):

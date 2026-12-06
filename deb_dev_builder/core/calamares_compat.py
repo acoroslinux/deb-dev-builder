@@ -56,6 +56,34 @@ def configure_legacy_modules(root, module_directories):
         path.write_text(json.dumps(services, indent=2) + "\n")
 
 
+def configure_target_unmount(root, config, runtime):
+    """Replace the fixed 10-second native job only for selected architectures."""
+    from . import calamares_unmount
+    policy = runtime['customization']['calamares']['target_unmount']
+    arch = config.get('dpkg_arch', config.get('architecture', runtime['cli']['architecture']))
+    arch = runtime['architecture_aliases'].get(arch, arch)
+    if not policy['enabled'] or arch not in policy['architectures']:
+        return
+    root = Path(root)
+    descriptors = [path for pattern in runtime['build']['installer_audit']['module_directories']
+                   for directory in sorted(root.glob(pattern))
+                   for path in [directory / 'umount/module.desc'] if path.is_file()]
+    if not descriptors:
+        raise ValueError('Native Calamares umount module is missing')
+    for descriptor in descriptors:
+        metadata = yaml.safe_load(descriptor.read_text())
+        if metadata.get('name') != 'umount' or metadata.get('type') != 'job':
+            raise ValueError('Unexpected native Calamares umount module descriptor')
+        # Keep its job identity and emergency behavior; the installation
+        # sequence and final unmount gate remain mandatory.
+        (descriptor.parent / 'deb_dev_unmount.py').write_text(Path(calamares_unmount.__file__).read_text())
+        descriptor.write_text(json.dumps({'type': 'job', 'name': 'umount', 'interface': 'python',
+                                         'script': 'deb_dev_unmount.py', 'emergency': True}, indent=2) + '\n')
+    destination = root / 'etc/calamares/modules/umount.conf'
+    current = yaml.safe_load(destination.read_text()) if destination.is_file() else {}
+    destination.write_text(json.dumps({**(current or {}), 'timeout': policy['timeout'], 'emergency': True}, indent=2) + '\n')
+
+
 def configure_legacy_mount(root, module_directories):
     """Use the 3.2 mount/fstab contract when its native schema requires it."""
     root = Path(root)

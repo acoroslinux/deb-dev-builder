@@ -14,6 +14,7 @@ profiles. Paths are resolved independently of the shell's current directory.
    build-pipeline
    artifacts
    installers
+   arm-devices
    live-build-reference
    live-build-project-reference
    live-build-applied

@@ -9,16 +9,22 @@
   "polkit_rule": "etc/polkit-1/rules.d/49-calamares.rules",
   "removeuser_config": "etc/calamares/modules/removeuser.conf",
   "cleanup_config": "etc/calamares/modules/cleanup-live-installer.conf",
+  "cleanup_script": "usr/lib/deb-dev-builder/cleanup-live-installer",
   "prepare_config": "etc/calamares/modules/prepare-install-target.conf",
   "prepare_script": "usr/lib/deb-dev-builder/prepare-install-target",
   "validate_config": "etc/calamares/modules/validate-installed-boot.conf",
   "validate_script": "usr/lib/deb-dev-builder/validate-installed-boot",
-  "validation_timeout": 300,
+  "validation_timeout": 1800,
   "cleanup_search_roots": [
     "home",
     "etc/skel"
   ],
   "cleanup_timeout": 60,
+  "target_unmount": {
+    "enabled": true,
+    "architectures": ["aarch64"],
+    "timeout": 300
+  },
   "packages_config": "etc/calamares/modules/packages.conf",
   "display_manager_config": "etc/calamares/modules/displaymanager.conf",
   "display_manager_aliases": {
